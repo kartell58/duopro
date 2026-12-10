@@ -7,6 +7,17 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-10
+
+### Added
+
+- **Streak extension** (`POST /api/v1/farm/streak`): reads the streak start
+  date and completes one practice session per past day, with the completion
+  timestamp set to that day. The backend attributes the day from the timestamp,
+  so the streak grows backwards by one day per session (up to 365 per call).
+  Verified live: streak 1 -> 2 with one past-dated session, then the route
+  extended it further.
+
 ## [0.3.0] - 2026-12-10
 
 ### Added

@@ -37,6 +37,17 @@ function fakeClient(overrides = {}) {
       },
     }),
     consumeReward: async () => ({ ok: true, status: 200, json: { message: 'SUCCESS' } }),
+    farmStreak: async (jwt, sub, { days }) => ({
+      ok: true,
+      requested: days,
+      completed: days,
+      xp: days * 10,
+      streak_before: 1,
+      streak_after: 1 + days,
+      start_date_before: '2026-12-10',
+      streak_data_after: { currentStreak: { length: 1 + days } },
+      runs: [{ ok: true, day: '2026-12-09', xpGain: 10 }],
+    }),
     ...overrides,
   };
 }
@@ -544,4 +555,72 @@ test('rewards routes require a jwt', async (t) => {
       .status,
     401,
   );
+});
+
+test('streak farm extends the streak backwards', async (t) => {
+  let received = null;
+  const base = await withServer(t, {
+    client: fakeClient({
+      farmStreak: async (jwt, sub, options) => {
+        received = { jwt, sub, options };
+        return {
+          ok: true,
+          requested: options.days,
+          completed: options.days,
+          xp: options.days * 10,
+          streak_before: 2,
+          streak_after: 2 + options.days,
+          start_date_before: '2026-12-09',
+          streak_data_after: { currentStreak: { length: 2 + options.days } },
+          runs: [],
+        };
+      },
+    }),
+  });
+
+  const response = await fetch(`${base}/api/v1/farm/streak`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${JWT}` },
+    body: JSON.stringify({ days: 3 }),
+  });
+
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.data.completed, 3);
+  assert.equal(body.data.xp_gained, 30);
+  assert.equal(body.data.streak_before, 2);
+  assert.equal(body.data.streak_after, 5);
+  assert.equal(received.sub, '123');
+  assert.equal(received.options.days, 3);
+  assert.equal(received.options.fromLanguage, 'fr');
+});
+
+test('streak farm validates the day count', async (t) => {
+  const base = await withServer(t);
+  for (const days of [0, -1, 366, 2.5, 'x']) {
+    const response = await fetch(`${base}/api/v1/farm/streak`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${JWT}` },
+      body: JSON.stringify({ days }),
+    });
+    assert.equal(response.status, 400, `days=${days}`);
+    assert.equal((await response.json()).error.code, 'invalid_days');
+  }
+});
+
+test('streak farm surfaces upstream failures', async (t) => {
+  const base = await withServer(t, {
+    client: fakeClient({
+      farmStreak: async () => ({ ok: false, runs: [{ ok: false, error: 'session creation failed (429)' }] }),
+    }),
+  });
+
+  const response = await fetch(`${base}/api/v1/farm/streak`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${JWT}` },
+    body: JSON.stringify({ days: 1 }),
+  });
+
+  assert.equal(response.status, 502);
+  assert.match((await response.json()).error.message, /session creation failed/);
 });

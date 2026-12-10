@@ -89,6 +89,7 @@ export function createRoutes({ config, client, goals, version, startedAt }) {
             'GET /api/v1/shop',
             'POST /api/v1/farm/xp',
             'POST /api/v1/farm/story',
+            'POST /api/v1/farm/streak',
             'POST /api/v1/shop/buy',
             'POST /api/v1/shop/super',
             'GET /api/v1/badges',
@@ -223,6 +224,39 @@ export function createRoutes({ config, client, goals, version, startedAt }) {
         const result = await client.buySuperTrial(token, sub, { fromLanguage, learningLanguage });
         upstreamJson(result, 'activate super trial');
         ok(res, { sub, activated: true });
+      },
+    },
+    {
+      method: 'POST',
+      path: '/api/v1/farm/streak',
+      handler: async ({ req, res, body }) => {
+        const { token, sub } = requireToken(req, body);
+        const days = body?.days === undefined ? 1 : Number(body.days);
+        if (!Number.isInteger(days) || days < 1 || days > 365) {
+          throw badRequest('days must be an integer between 1 and 365', 'invalid_days');
+        }
+
+        const { fromLanguage, learningLanguage } = await languagePair(token, sub, body);
+        const result = await client.farmStreak(token, sub, { days, fromLanguage, learningLanguage });
+
+        if (!result.ok) {
+          upstreamError(
+            { status: 502, ok: false, json: { message: result.runs?.[0]?.error || result.error || 'streak farm failed' } },
+            'farm streak',
+          );
+        }
+
+        ok(res, {
+          sub,
+          requested: result.requested,
+          completed: result.completed,
+          xp_gained: result.xp,
+          streak_before: result.streak_before,
+          streak_after: result.streak_after,
+          start_date_before: result.start_date_before,
+          streak_data_after: result.streak_data_after,
+          runs: result.runs,
+        });
       },
     },
     {

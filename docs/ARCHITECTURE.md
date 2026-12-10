@@ -99,6 +99,7 @@ Auto loop rules:
 | --- | --- |
 | `getUser` | `GET /2017-06-30/users/{sub}?fields=…` |
 | `farmLesson` | `POST /2017-06-30/sessions` then `PUT /2017-06-30/sessions/{id}` |
+| `farmStreak` | one past-dated session per day, walking back from the streak start |
 | `completeStory` | `POST stories.duolingo.com/api2/stories/{slug}/complete` |
 | `getShopItems` | `GET /2023-05-23/shop-items` |
 | `buyShopItem` / `buySuperTrial` | `POST /2017-06-30/users/{sub}/shop-items` |
@@ -128,7 +129,8 @@ month at 12:00 UTC. `findMonthlyGoal()` and `monthlyTimestamp()` are pure and
 unit-tested.
 
 `src/duolingo/rewards.js` holds the pure gem-reward collector used by the
-`/api/v1/rewards` and `/api/v1/gems/claim` routes.
+`/api/v1/rewards` and `/api/v1/gems/claim` routes. `src/duolingo/dates.js` holds
+the `YYYY-MM-DD` arithmetic used by the streak farm.
 
 ## Tests
 

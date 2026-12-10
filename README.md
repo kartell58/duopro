@@ -30,6 +30,7 @@ xp farm           → POST /sessions + PUT /sessions/{id} with your own cookie
 | Profile, shop and Super-trial bridge | server |
 | Monthly badge claim and badge status | server (goals-api) |
 | Pending gem-reward claim | server (`/rewards/.../consume`) |
+| Streak extension | server (past-dated session completions) |
 | Zero runtime dependencies | everything |
 
 ## Quick start
@@ -81,6 +82,7 @@ field). It never logs or stores the token.
 | `GET` | `/api/v1/shop` | shop items |
 | `POST` | `/api/v1/farm/xp` | `{ "lessons": 3 }` practice sessions |
 | `POST` | `/api/v1/farm/story` | `{ "slug": "fr-en-le-passeport" }` |
+| `POST` | `/api/v1/farm/streak` | `{ "days": 30 }` extends the streak backwards |
 | `POST` | `/api/v1/shop/buy` | `{ "itemName": "streak_repair" }` |
 | `POST` | `/api/v1/shop/super` | tries the immersive free trial item |
 | `GET` | `/api/v1/badges` | earned badges + monthly counters |
@@ -105,6 +107,11 @@ curl -s -X POST http://127.0.0.1:8790/api/v1/badge \
   -H 'authorization: Bearer <jwt>' \
   -H 'content-type: application/json' \
   -d '{"year":2025,"month":1}'
+
+curl -s -X POST http://127.0.0.1:8790/api/v1/farm/streak \
+  -H 'authorization: Bearer <jwt>' \
+  -H 'content-type: application/json' \
+  -d '{"days":30}'
 ```
 
 Success and failure share one envelope:

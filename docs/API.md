@@ -117,6 +117,30 @@ Convenience route for the immersive free-trial item:
 Whether Duolingo accepts it depends on the account and the current campaign; a
 refusal is returned as `502` with the upstream message, never as success.
 
+### `POST /api/v1/farm/streak`
+
+Extends the streak backwards. Body: `{ "days": 1..365, "fromLanguage"?, "learningLanguage"? }`.
+
+It reads `streakData.currentStreak.startDate`, then for each day before it creates
+a practice session and completes it with `startTime`/`endTime` set to that day at
+noon UTC. The backend attributes the day from the completion timestamp, so each
+run fills one day and the streak length grows by one. Progress is reported
+per-day; the loop stops at the first failure (rate limit, rejected timestamp).
+
+```json
+{ "ok": true, "data": {
+  "requested": 3, "completed": 3, "xp_gained": 30,
+  "streak_before": 2, "streak_after": 5, "start_date_before": "2026-12-09",
+  "streak_data_after": { "currentStreak": { "length": 5, "startDate": "2026-12-06", "endDate": "2026-12-10" } },
+  "runs": [{ "ok": true, "day": "2026-12-08", "sessionId": "…", "status": 200, "xpGain": 10 }]
+} }
+```
+
+Each day is a full session, so it also awards XP and can generate path-chest
+rewards. 365 days is the per-request cap; two calls cover two years. A 730-day
+run is roughly 1460 upstream requests, so expect minutes and possible upstream
+throttling.
+
 ### `GET /api/v1/badges`
 
 Earned badges plus the current monthly counters from
@@ -210,7 +234,7 @@ The paid userscript had ten server-backed actions. Our status per action:
 | Streak freeze | implemented (shop generic) | `POST /shop-items` |
 | Heart refill | implemented (shop generic) | `POST /shop-items` |
 | Double XP boost | implemented (shop generic) | `POST /shop-items` |
-| Streak | partial | streak follows real XP; repair is a shop item |
+| Streak | implemented (extend) | past-dated session completions fill days backwards; repair remains a shop item |
 | Gems | implemented (claim pending) | `PUT /rewards/users/{id}/consume/{rewardId}` over `rewardBundles` |
 | Quests | not implemented | no known completion vector |
 | Badge | implemented (verified live) | goals `/progress/batch` with a timestamp inside the month |

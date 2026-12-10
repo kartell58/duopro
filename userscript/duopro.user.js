@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         DuoPRO Open
 // @namespace    https://econal.dev/duopro
-// @version      0.3.0
+// @version      0.4.0
 // @description  Open Duolingo companion: solver, local Super unlock, lesson tools and XP bridge.
 // @author       kartell58
 // @license      MIT
@@ -174,7 +174,7 @@ function writeJson(key, value) {
 }
 
 const state = {
-  version: '0.3.0',
+  version: '0.4.0',
   settings: mergeSettings(DEFAULT_SETTINGS, readJson(SETTINGS_KEY, {})),
   stats: { solved: 0, xp: 0, ...readJson(STATS_KEY, {}) },
   status: 'aguardando desafio…',
@@ -1346,7 +1346,7 @@ const TEMPLATE = `
   <header>
     <div class="brand">
       <span class="mark">DP</span>
-      <div><strong>DuoPRO Open</strong><small>v0.3.0 · engine local</small></div>
+      <div><strong>DuoPRO Open</strong><small>v0.4.0 · engine local</small></div>
     </div>
     <button id="close" title="fechar">×</button>
   </header>
