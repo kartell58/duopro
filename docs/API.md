@@ -1,0 +1,157 @@
+# API reference
+
+The bridge exposes the half of the original product that lived on its server:
+profile, shop, practice-session XP and story XP. Everything that mutates the
+account is a real call to Duolingo with the caller's own JWT; nothing is
+fabricated.
+
+## Authentication
+
+Every route except `health`, `meta` and the userscript needs the Duolingo JWT:
+
+```
+Authorization: Bearer <jwt>
+```
+
+or, for `POST` routes, `{ "jwt": "<jwt>" }` in the body. The token is only read:
+it is never logged, stored or written to disk. The subject (`sub`) is decoded
+from the payload and used in the upstream paths.
+
+The JWT is the `jwt_token` cookie value on duolingo.com (DevTools → Application →
+Cookies). It expires like a normal session cookie; grab a fresh one when the API
+answers `401`.
+
+## Envelope
+
+```json
+{ "ok": true, "data": { } }
+{ "ok": false, "error": { "code": "unauthorized", "message": "…", "status": 401 } }
+```
+
+| Code | HTTP | Meaning |
+| --- | --- | --- |
+| `bad_request` / `invalid_json` / `invalid_lessons` / `invalid_item` | 400 | malformed input |
+| `unauthorized` | 401 | missing/invalid JWT, or Duolingo rejected it |
+| `not_found` | 404 | no such route |
+| `payload_too_large` | 413 | body over `MAX_BODY_BYTES` |
+| `too_many_requests` | 429 | local rate limit or upstream `429` (`retry-after`) |
+| `bad_gateway` | 502 | upstream refused or errored |
+| `userscript_missing` | 503 | `/duopro.user.js` before `npm run build` |
+
+## Routes
+
+### `GET /api/v1/health`
+
+```json
+{ "ok": true, "data": { "status": "ok", "version": "0.1.0", "uptime_ms": 405 } }
+```
+
+### `GET /api/v1/meta`
+
+Endpoints, limits and language defaults. Useful for a client to discover the
+instance without hardcoding.
+
+### `GET /api/v1/user`
+
+Profile for the token subject (`id,username,fromLanguage,learningLanguage,streak,totalXp,gems,hasPlus`).
+
+```bash
+curl -s http://127.0.0.1:8790/api/v1/user -H 'authorization: Bearer <jwt>'
+```
+
+### `POST /api/v1/farm/xp`
+
+Completes practice sessions: `POST /2017-06-30/sessions`, then
+`PUT /2017-06-30/sessions/{id}` with synthetic timings. This is the same vector
+the open-source DuoHacker/dngnd scripts use to gain real XP.
+
+Body: `{ "lessons": 1..50, "fromLanguage"?, "learningLanguage"? }`.
+Languages are read from the profile when omitted.
+
+```json
+{ "ok": true, "data": {
+  "sub": "123",
+  "lessons_completed": 3,
+  "xp_gained": 45,
+  "runs": [{ "ok": true, "status": 200, "sessionId": "…", "xpGain": 15 }]
+} }
+```
+
+### `POST /api/v1/farm/story`
+
+Completes a story: `POST stories.duolingo.com/api2/stories/{slug}/complete`.
+
+Body: `{ "slug"?, "fromLanguage"?, "learningLanguage"?, "happyHourBonusXp"? }`.
+Defaults come from config.
+
+```json
+{ "ok": true, "data": { "sub": "123", "awarded_xp": 30 } }
+```
+
+### `GET /api/v1/shop`
+
+Raw `GET /2023-05-23/shop-items` payload.
+
+### `POST /api/v1/shop/buy`
+
+Generic purchase: `POST /2017-06-30/users/{sub}/shop-items`.
+
+Body: `{ "itemName": "…", "productId"?, "extra"?: { … } }`. `extra` is merged
+into the upstream payload for items that need more fields.
+
+```bash
+curl -s -X POST http://127.0.0.1:8790/api/v1/shop/buy \
+  -H 'authorization: Bearer <jwt>' -H 'content-type: application/json' \
+  -d '{"itemName":"streak_repair"}'
+```
+
+### `POST /api/v1/shop/super`
+
+Convenience route for the immersive free-trial item:
+
+```json
+{ "itemName": "immersive_subscription",
+  "productId": "com.duolingo.immersive_free_trial_subscription" }
+```
+
+Whether Duolingo accepts it depends on the account and the current campaign; a
+refusal is returned as `502` with the upstream message, never as success.
+
+### `GET /duopro.user.js`
+
+The built userscript, `text/javascript`.
+
+## Coverage of the original feature set
+
+The paid userscript had ten server-backed actions. Our status per action:
+
+| Original action | Status | Vector |
+| --- | --- | --- |
+| XP | implemented | practice session farm |
+| Super | implemented (best effort) | shop free-trial item + local userscript patch |
+| Streak freeze | implemented (shop generic) | `POST /shop-items` |
+| Heart refill | implemented (shop generic) | `POST /shop-items` |
+| Double XP boost | implemented (shop generic) | `POST /shop-items` |
+| Streak | partial | streak follows real XP; repair is a shop item |
+| Gems | not implemented | no known earn vector; the shop only spends them |
+| Quests | not implemented | no known completion vector |
+| Badge | not implemented | monthly badge grant has no documented endpoint |
+| Local Max | implemented | userscript response patch |
+
+"Implemented (shop generic)" means the item is bought through the same
+`/api/v1/shop/buy` route; the exact item id has to exist in `/api/v1/shop` for
+the account.
+
+## What is deliberately not faked
+
+- No fabricated gem balance, streak, badge or subscription on the account.
+- No captcha or bot-check solving.
+- The local Super patch is a browser-side illusion, not an account change.
+
+## Security notes
+
+- Bind to `127.0.0.1` (default). Exposing the bridge exposes a proxy for your
+  account; if you must, put it behind an authenticating reverse proxy.
+- `CORS_ORIGINS` is empty by default, so browsers cannot call it cross-origin.
+- The rate limiter is per remote address, fixed window.
+- Bodies are capped and must be JSON.

@@ -106,6 +106,9 @@ Success and failure share one envelope:
 Rate limit is 60 requests/minute per address by default, with
 `x-ratelimit-*` headers and `retry-after` on `429`.
 
+Full route reference, error codes and the feature-coverage matrix:
+[`docs/API.md`](docs/API.md).
+
 ## Honest limits
 
 - The solver runs in the page against whatever React exposes. If Duolingo
@@ -161,7 +164,7 @@ src/
     runtime/          dom, solver, hooks, farm, ui, state, main
 scripts/              zero-dependency userscript bundler
 tests/                node --test suites
-docs/                 ARCHITECTURE.md
+docs/                 ARCHITECTURE.md, API.md
 ```
 
 Design notes: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
