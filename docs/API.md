@@ -1,9 +1,9 @@
 # API reference
 
 The bridge exposes the half of the original product that lived on its server:
-profile, shop, practice-session XP, story XP and monthly badges. Everything
-that mutates the account is a real call to Duolingo with the caller's own JWT;
-nothing is fabricated.
+profile, shop, practice-session XP, story XP, monthly badges and pending gem
+rewards. Everything that mutates the account is a real call to Duolingo with the
+caller's own JWT; nothing is fabricated.
 
 ## Authentication
 
@@ -160,6 +160,41 @@ The timestamp is the whole trick: the goals backend attributes the progress to
 the month of the supplied timestamp, so a past month's challenge completes and
 its badge is granted. Verified live against a real account.
 
+### `GET /api/v1/rewards`
+
+Reads `gems,rewardBundles` from the profile and summarizes every unconsumed gem
+reward, in both shapes Duolingo uses: a direct `{ currency: "GEMS", amount }`
+reward and a tiered chest with `items: [{ itemType: "GEM", amount }]`.
+
+```json
+{ "ok": true, "data": {
+  "sub": "123", "gems": 505, "count": 6, "total": 48,
+  "rewards": [
+    { "id": "DAILY_GOAL-…-1-GEMS", "amount": 4, "source": "DAILY_GOAL", "kind": "gems" },
+    { "id": "DAILY_QUEST_FIRST_TIERED_CHEST-…-GEM", "amount": 5, "source": "DAILY_QUEST_FIRST_TIERED_CHEST", "kind": "chest" }
+  ]
+} }
+```
+
+### `POST /api/v1/gems/claim`
+
+Consumes pending gem rewards with
+`PUT /rewards/users/{sub}/consume/{rewardId}` (body: `fromLanguage`,
+`learningLanguage`, `timezone`). Optional `rewardIds` limits the claim to a
+subset; ids are intersected with what is actually pending, so the route can
+never consume an arbitrary id. At most 100 rewards per request.
+
+```json
+{ "ok": true, "data": {
+  "sub": "123", "gems_before": 505, "gems_after": 512, "total_claimed": 7,
+  "claimed": [{ "id": "…", "amount": 2, "source": "DAILY_GOAL", "kind": "gems" }],
+  "failed": []
+} }
+```
+
+This converts pending rewards into balance; it does not mint new rewards. When
+`rewardBundles` is empty the response is an empty claim with the current gems.
+
 ### `GET /duopro.user.js`
 
 The built userscript, `text/javascript`.
@@ -176,7 +211,7 @@ The paid userscript had ten server-backed actions. Our status per action:
 | Heart refill | implemented (shop generic) | `POST /shop-items` |
 | Double XP boost | implemented (shop generic) | `POST /shop-items` |
 | Streak | partial | streak follows real XP; repair is a shop item |
-| Gems | not implemented | no known earn vector; the shop only spends them |
+| Gems | implemented (claim pending) | `PUT /rewards/users/{id}/consume/{rewardId}` over `rewardBundles` |
 | Quests | not implemented | no known completion vector |
 | Badge | implemented (verified live) | goals `/progress/batch` with a timestamp inside the month |
 | Local Max | implemented | userscript response patch |
@@ -187,7 +222,9 @@ the account.
 
 ## What is deliberately not faked
 
-- No fabricated gem balance, streak, badge or subscription on the account.
+- No fabricated gem balance, streak, badge or subscription on the account. Gems
+  are only claimed from rewards the account already has; badges come from the
+  real monthly goals.
 - No captcha or bot-check solving.
 - The local Super patch is a browser-side illusion, not an account change.
 

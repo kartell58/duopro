@@ -16,6 +16,27 @@ function fakeClient(overrides = {}) {
     getShopItems: async () => ({ ok: true, status: 200, json: { shopItems: [{ id: 'streak_repair' }] } }),
     buyShopItem: async () => ({ ok: true, status: 200, json: {} }),
     buySuperTrial: async () => ({ ok: true, status: 200, json: {} }),
+    getRewardBundles: async () => ({
+      ok: true,
+      status: 200,
+      json: {
+        gems: 100,
+        rewardBundles: [
+          {
+            rewardBundleType: 'DAILY_GOAL',
+            rewards: [
+              { id: 'r1', consumed: false, currency: 'GEMS', amount: 4 },
+              { id: 'r2', consumed: true, currency: 'GEMS', amount: 9 },
+            ],
+          },
+          {
+            rewardBundleType: 'CHEST',
+            rewards: [{ id: 'r3', consumed: false, items: [{ itemType: 'GEM', amount: 5 }] }],
+          },
+        ],
+      },
+    }),
+    consumeReward: async () => ({ ok: true, status: 200, json: { message: 'SUCCESS' } }),
     ...overrides,
   };
 }
@@ -432,4 +453,95 @@ test('badges route returns earned badges and monthly counters', async (t) => {
   const body = await response.json();
   assert.deepEqual(body.data.badges.earned, ['2025_01_monthly_challenge']);
   assert.deepEqual(body.data.monthly, { '2026_12_monthly_challenge': 2 });
+});
+
+test('rewards route summarizes pending gem rewards', async (t) => {
+  const base = await withServer(t);
+  const response = await fetch(`${base}/api/v1/rewards`, {
+    headers: { authorization: `Bearer ${JWT}` },
+  });
+
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.data.gems, 100);
+  assert.equal(body.data.count, 2);
+  assert.equal(body.data.total, 9);
+  assert.deepEqual(body.data.rewards.map((reward) => reward.id), ['r1', 'r3']);
+});
+
+test('gems claim consumes every pending gem reward', async (t) => {
+  const consumed = [];
+  const base = await withServer(t, {
+    client: fakeClient({
+      consumeReward: async (jwt, sub, rewardId, options) => {
+        consumed.push({ rewardId, options });
+        return { ok: true, status: 200, json: { message: 'SUCCESS' } };
+      },
+    }),
+  });
+
+  const response = await fetch(`${base}/api/v1/gems/claim`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${JWT}` },
+    body: JSON.stringify({ timezone: 'America/Sao_Paulo' }),
+  });
+
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.data.gems_before, 100);
+  assert.equal(body.data.total_claimed, 9);
+  assert.deepEqual(body.data.claimed.map((reward) => reward.id), ['r1', 'r3']);
+  assert.deepEqual(body.data.failed, []);
+  assert.deepEqual(consumed.map((entry) => entry.rewardId), ['r1', 'r3']);
+  assert.equal(consumed[0].options.fromLanguage, 'fr');
+  assert.equal(consumed[0].options.timezone, 'America/Sao_Paulo');
+});
+
+test('gems claim can target specific reward ids', async (t) => {
+  const consumed = [];
+  const base = await withServer(t, {
+    client: fakeClient({
+      consumeReward: async (jwt, sub, rewardId) => {
+        consumed.push(rewardId);
+        return { ok: true, status: 200, json: { message: 'SUCCESS' } };
+      },
+    }),
+  });
+
+  const response = await fetch(`${base}/api/v1/gems/claim`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${JWT}` },
+    body: JSON.stringify({ rewardIds: ['r3', 'does-not-exist'] }),
+  });
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(consumed, ['r3']);
+  assert.equal((await response.json()).data.total_claimed, 5);
+});
+
+test('gems claim reports upstream auth failures', async (t) => {
+  const base = await withServer(t, {
+    client: fakeClient({
+      consumeReward: async () => ({ ok: false, status: 401, json: { message: 'no' } }),
+    }),
+  });
+
+  const response = await fetch(`${base}/api/v1/gems/claim`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${JWT}` },
+    body: JSON.stringify({}),
+  });
+
+  assert.equal(response.status, 401);
+  assert.match((await response.json()).error.message, /rejected the jwt/);
+});
+
+test('rewards routes require a jwt', async (t) => {
+  const base = await withServer(t);
+  assert.equal((await fetch(`${base}/api/v1/rewards`)).status, 401);
+  assert.equal(
+    (await fetch(`${base}/api/v1/gems/claim`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }))
+      .status,
+    401,
+  );
 });

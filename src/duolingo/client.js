@@ -103,6 +103,17 @@ export function createDuolingoClient({ config, fetchImpl = globalThis.fetch }) {
       return call(`${webBase}/2023-05-23/shop-items`, { jwt });
     },
 
+    getRewardBundles(sub, { jwt } = {}) {
+      return call(`${userUrl(sub)}?fields=${encodeURIComponent('gems,rewardBundles')}`, { jwt });
+    },
+
+    consumeReward(jwt, sub, rewardId, { fromLanguage, learningLanguage, timezone = 'UTC' } = {}) {
+      return call(`${webBase}/rewards/users/${encodeURIComponent(sub)}/consume/${encodeURIComponent(rewardId)}`, {
+        method: 'PUT',
+        jwt,
+        body: { fromLanguage, learningLanguage, timezone },
+      });
+    },
     buyShopItem(jwt, sub, payload) {
       return call(`${userUrl(sub)}/shop-items`, {
         method: 'POST',

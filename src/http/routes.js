@@ -1,5 +1,6 @@
 import { bearerToken, subjectFromJwt } from '../shared/auth.js';
 import { findMonthlyGoal, monthlyTimestamp } from '../duolingo/goals.js';
+import { summarizeGemRewards } from '../duolingo/rewards.js';
 import {
   badGateway,
   badRequest,
@@ -92,6 +93,8 @@ export function createRoutes({ config, client, goals, version, startedAt }) {
             'POST /api/v1/shop/super',
             'GET /api/v1/badges',
             'POST /api/v1/badge',
+            'GET /api/v1/rewards',
+            'POST /api/v1/gems/claim',
             'GET /duopro.user.js',
           ],
           limits: {
@@ -290,6 +293,73 @@ export function createRoutes({ config, client, goals, version, startedAt }) {
           timezone,
           granted: Boolean(badge),
           badge,
+        });
+      },
+    },
+    {
+      method: 'GET',
+      path: '/api/v1/rewards',
+      handler: async ({ req, res, body }) => {
+        const { token, sub } = requireToken(req, body);
+        const data = upstreamJson(
+          await client.getRewardBundles(sub, { jwt: token }),
+          'get rewards',
+        );
+        const summary = summarizeGemRewards(data?.rewardBundles);
+        ok(res, { sub, gems: data?.gems ?? null, ...summary });
+      },
+    },
+    {
+      method: 'POST',
+      path: '/api/v1/gems/claim',
+      handler: async ({ req, res, body }) => {
+        const { token, sub } = requireToken(req, body);
+        const { fromLanguage, learningLanguage } = await languagePair(token, sub, body);
+        const timezone = typeof body?.timezone === 'string' && body.timezone ? body.timezone : 'UTC';
+
+        const before = upstreamJson(
+          await client.getRewardBundles(sub, { jwt: token }),
+          'get rewards',
+        );
+        const pending = summarizeGemRewards(before?.rewardBundles).rewards;
+        const wanted =
+          Array.isArray(body?.rewardIds) && body.rewardIds.length
+            ? pending.filter((reward) => body.rewardIds.includes(reward.id))
+            : pending;
+
+        const claimed = [];
+        const failed = [];
+
+        for (const reward of wanted.slice(0, 100)) {
+          const result = await client.consumeReward(token, sub, reward.id, {
+            fromLanguage,
+            learningLanguage,
+            timezone,
+          });
+
+          if (result.status === 401 || result.status === 403) {
+            throw unauthorized(`claim reward: duolingo rejected the jwt (${result.status})`);
+          }
+          if (result.status === 429) {
+            throw tooManyRequests(
+              'claim reward: duolingo rate limit',
+              Number(result.json?.retry_after) || undefined,
+            );
+          }
+
+          if (result.ok) claimed.push(reward);
+          else failed.push({ id: reward.id, status: result.status, error: result.json?.message || null });
+        }
+
+        const after = await client.getRewardBundles(sub, { jwt: token });
+
+        ok(res, {
+          sub,
+          gems_before: before?.gems ?? null,
+          gems_after: after.ok ? after.json?.gems ?? null : null,
+          total_claimed: claimed.reduce((sum, reward) => sum + reward.amount, 0),
+          claimed,
+          failed,
         });
       },
     },

@@ -7,6 +7,16 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-10
+
+### Added
+
+- **Gem reward claim**: `GET /api/v1/rewards` summarizes pending gem rewards
+  from the profile's `rewardBundles`; `POST /api/v1/gems/claim` consumes them
+  through `PUT /rewards/users/{id}/consume/{rewardId}` and reports the balance
+  before/after. Handles both direct currency rewards and tiered-chest gem items.
+  Verified live on a real account (+2 from a direct reward, +5 from a chest).
+
 ## [0.2.0] - 2026-12-10
 
 ### Added

@@ -29,6 +29,7 @@ xp farm           → POST /sessions + PUT /sessions/{id} with your own cookie
 | Story XP | userscript + server |
 | Profile, shop and Super-trial bridge | server |
 | Monthly badge claim and badge status | server (goals-api) |
+| Pending gem-reward claim | server (`/rewards/.../consume`) |
 | Zero runtime dependencies | everything |
 
 ## Quick start
@@ -84,6 +85,8 @@ field). It never logs or stores the token.
 | `POST` | `/api/v1/shop/super` | tries the immersive free trial item |
 | `GET` | `/api/v1/badges` | earned badges + monthly counters |
 | `POST` | `/api/v1/badge` | `{ "year": 2025, "month": 1 }` claims that month's badge |
+| `GET` | `/api/v1/rewards` | pending gem rewards |
+| `POST` | `/api/v1/gems/claim` | claims every pending gem reward |
 
 ```bash
 curl -s http://127.0.0.1:8790/api/v1/health
@@ -128,8 +131,8 @@ Full route reference, error codes and the feature-coverage matrix:
   your account, and a reload without the toggle drops it.
 - Story XP from the userscript is a cross-origin call. If the browser blocks it,
   use the Node bridge, which has no CORS restriction.
-- Gems are not fabricated. The shop endpoints spend what the account already
-  has; nothing invents a balance.
+- Gems are not fabricated. The bridge only claims gem rewards the account
+  already has pending in `rewardBundles`; it cannot mint new ones.
 
 ## Configuration
 

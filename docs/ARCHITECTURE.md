@@ -102,6 +102,8 @@ Auto loop rules:
 | `completeStory` | `POST stories.duolingo.com/api2/stories/{slug}/complete` |
 | `getShopItems` | `GET /2023-05-23/shop-items` |
 | `buyShopItem` / `buySuperTrial` | `POST /2017-06-30/users/{sub}/shop-items` |
+| `getRewardBundles` | `GET /2017-06-30/users/{sub}?fields=gems,rewardBundles` |
+| `consumeReward` | `PUT /rewards/users/{sub}/consume/{rewardId}` |
 
 Every call returns `{ status, ok, json, text }`; routes translate upstream
 `401/403` to `401`, `429` to `429` and everything else to `502`, so the caller
@@ -124,6 +126,9 @@ payload carries `timestamp` and `timezone`, and the backend attributes progress
 to the month of that timestamp — the badge route uses the 15th of the requested
 month at 12:00 UTC. `findMonthlyGoal()` and `monthlyTimestamp()` are pure and
 unit-tested.
+
+`src/duolingo/rewards.js` holds the pure gem-reward collector used by the
+`/api/v1/rewards` and `/api/v1/gems/claim` routes.
 
 ## Tests
 
