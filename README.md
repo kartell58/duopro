@@ -31,6 +31,7 @@ xp farm           → POST /sessions + PUT /sessions/{id} with your own cookie
 | Monthly badge claim and badge status | server (goals-api) |
 | Pending gem-reward claim | server (`/rewards/.../consume`) |
 | Streak extension | server (past-dated session completions) |
+| Achievement status and claim | server (achievements-api) |
 | Zero runtime dependencies | everything |
 
 ## Quick start
@@ -89,6 +90,8 @@ field). It never logs or stores the token.
 | `POST` | `/api/v1/badge` | `{ "year": 2025, "month": 1 }` claims that month's badge |
 | `GET` | `/api/v1/rewards` | pending gem rewards |
 | `POST` | `/api/v1/gems/claim` | claims every pending gem reward |
+| `GET` | `/api/v1/achievements` | tiers, progress, claimable |
+| `POST` | `/api/v1/achievements/claim` | claims every unlocked tier |
 
 ```bash
 curl -s http://127.0.0.1:8790/api/v1/health

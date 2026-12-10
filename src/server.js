@@ -5,6 +5,7 @@ import { createApp } from './app.js';
 import { loadConfig } from './config.js';
 import { createDuolingoClient } from './duolingo/client.js';
 import { createGoalsClient } from './duolingo/goals.js';
+import { createAchievementsClient } from './duolingo/achievements.js';
 import { createLogger } from './logger.js';
 
 const VERSION = '0.1.0';
@@ -12,7 +13,8 @@ const VERSION = '0.1.0';
 export function start({ config = loadConfig(), logger = createLogger({ level: process.env.LOG_LEVEL }) } = {}) {
   const client = createDuolingoClient({ config });
   const goals = createGoalsClient({ config });
-  const app = createApp({ config, client, goals, version: VERSION, logger });
+  const achievements = createAchievementsClient({ config });
+  const app = createApp({ config, client, goals, achievements, version: VERSION, logger });
   const server = createServer(app);
 
   server.listen(config.port, config.host, () => {

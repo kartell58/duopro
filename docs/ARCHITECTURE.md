@@ -130,7 +130,8 @@ unit-tested.
 
 `src/duolingo/rewards.js` holds the pure gem-reward collector used by the
 `/api/v1/rewards` and `/api/v1/gems/claim` routes. `src/duolingo/dates.js` holds
-the `YYYY-MM-DD` arithmetic used by the streak farm.
+the `YYYY-MM-DD` arithmetic used by the streak farm. `src/duolingo/achievements.js`
+wraps the achievements host and the pure tier summary/claimable filters.
 
 ## Tests
 

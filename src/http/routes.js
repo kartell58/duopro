@@ -1,6 +1,7 @@
 import { bearerToken, subjectFromJwt } from '../shared/auth.js';
 import { findMonthlyGoal, monthlyTimestamp } from '../duolingo/goals.js';
 import { summarizeGemRewards } from '../duolingo/rewards.js';
+import { claimableAchievements, summarizeAchievements } from '../duolingo/achievements.js';
 import {
   badGateway,
   badRequest,
@@ -49,7 +50,7 @@ function upstreamJson(result, what) {
   return result.json;
 }
 
-export function createRoutes({ config, client, goals, version, startedAt }) {
+export function createRoutes({ config, client, goals, achievements, version, startedAt }) {
   const languagePair = async (token, sub, body) => {
     if (body?.fromLanguage && body?.learningLanguage) {
       return { fromLanguage: body.fromLanguage, learningLanguage: body.learningLanguage };
@@ -96,6 +97,8 @@ export function createRoutes({ config, client, goals, version, startedAt }) {
             'POST /api/v1/badge',
             'GET /api/v1/rewards',
             'POST /api/v1/gems/claim',
+            'GET /api/v1/achievements',
+            'POST /api/v1/achievements/claim',
             'GET /duopro.user.js',
           ],
           limits: {
@@ -394,6 +397,105 @@ export function createRoutes({ config, client, goals, version, startedAt }) {
           total_claimed: claimed.reduce((sum, reward) => sum + reward.amount, 0),
           claimed,
           failed,
+        });
+      },
+    },
+    {
+      method: 'GET',
+      path: '/api/v1/achievements',
+      handler: async ({ req, res, body }) => {
+        const { token, sub } = requireToken(req, body);
+        const { fromLanguage, learningLanguage } = await languagePair(token, sub, body);
+
+        const data = upstreamJson(
+          await achievements.list(token, sub, {
+            fromLanguage,
+            learningLanguage,
+            hasPlus: Boolean(body?.hasPlus),
+          }),
+          'get achievements',
+        );
+
+        const achievementsSummary = summarizeAchievements(data?.achievements);
+        ok(res, {
+          sub,
+          total: achievementsSummary.length,
+          maxed: achievementsSummary.filter((entry) => entry.maxed).length,
+          claimable: achievementsSummary.filter((entry) => entry.claimable).length,
+          achievements: achievementsSummary,
+        });
+      },
+    },
+    {
+      method: 'POST',
+      path: '/api/v1/achievements/claim',
+      handler: async ({ req, res, body }) => {
+        const { token, sub } = requireToken(req, body);
+        const { fromLanguage, learningLanguage } = await languagePair(token, sub, body);
+
+        const rounds = body?.rounds === undefined ? 5 : Number(body.rounds);
+        if (!Number.isInteger(rounds) || rounds < 1 || rounds > 10) {
+          throw badRequest('rounds must be an integer between 1 and 10', 'invalid_rounds');
+        }
+
+        const names = Array.isArray(body?.names)
+          ? body.names.filter((name) => typeof name === 'string')
+          : null;
+
+        const claimed = [];
+        const failed = [];
+        const done = new Set();
+        let latest = [];
+
+        for (let round = 0; round < rounds; round += 1) {
+          const data = upstreamJson(
+            await achievements.list(token, sub, { fromLanguage, learningLanguage }),
+            'get achievements',
+          );
+          latest = Array.isArray(data?.achievements) ? data.achievements : [];
+
+          const batch = claimableAchievements(latest).filter(
+            (entry) =>
+              (!names || names.includes(entry.name)) &&
+              !done.has(`${entry.name}:${entry.tier}`),
+          );
+          if (batch.length === 0) break;
+
+          for (const achievement of batch) {
+            const key = `${achievement.name}:${achievement.tier}`;
+            done.add(key);
+            const result = await achievements.claim(token, sub, {
+              name: achievement.name,
+              tier: achievement.tier,
+            });
+
+            if (result.status === 401 || result.status === 403) {
+              throw unauthorized(`claim achievement: duolingo rejected the jwt (${result.status})`);
+            }
+            if (result.status === 429) {
+              throw tooManyRequests('claim achievement: duolingo rate limit');
+            }
+
+            if (result.ok) claimed.push({ name: achievement.name, tier: achievement.tier });
+            else {
+              failed.push({
+                name: achievement.name,
+                tier: achievement.tier,
+                status: result.status,
+                error: result.json?.error || null,
+              });
+            }
+          }
+        }
+
+        const summary = summarizeAchievements(latest);
+        ok(res, {
+          sub,
+          claimed,
+          failed,
+          maxed: summary.filter((entry) => entry.maxed).length,
+          total: summary.length,
+          achievements: summary,
         });
       },
     },

@@ -219,6 +219,39 @@ never consume an arbitrary id. At most 100 rewards per request.
 This converts pending rewards into balance; it does not mint new rewards. When
 `rewardBundles` is empty the response is an empty claim with the current gems.
 
+### `GET /api/v1/achievements`
+
+Reads `GET duolingo-achievements-prod.duolingo.com/users/{sub}/achievements`
+and summarizes each achievement: `tier`, `maxTier`, `count`, `nextAt`, `maxed`,
+`claimable`.
+
+```json
+{ "ok": true, "data": {
+  "sub": "123", "total": 9, "maxed": 2, "claimable": 4,
+  "achievements": [
+    { "name": "wildfire", "tier": 8, "maxTier": 10, "count": 235, "nextAt": 250, "maxed": false, "claimable": true }
+  ]
+} }
+```
+
+### `POST /api/v1/achievements/claim`
+
+Claims every unlocked tier: `POST /users/{sub}/{name}/{tier}/claim`, in rounds
+(default 5, max 10) until nothing is claimable. Body: `{ "names"?: ["wildfire"],
+"rounds"?: 5 }`.
+
+```json
+{ "ok": true, "data": {
+  "claimed": [{ "name": "champion", "tier": 1 }, { "name": "wildfire", "tier": 8 }],
+  "failed": [],
+  "maxed": 2, "total": 9
+} }
+```
+
+The backend validates the tier (`400 NOT_CLAIMABLE` for an unearned one), so
+this is not a way to set achievements to max. Maxing requires earning the
+underlying stats; the streak and XP farms feed several of them.
+
 ### `GET /duopro.user.js`
 
 The built userscript, `text/javascript`.
@@ -238,6 +271,7 @@ The paid userscript had ten server-backed actions. Our status per action:
 | Gems | implemented (claim pending) | `PUT /rewards/users/{id}/consume/{rewardId}` over `rewardBundles` |
 | Quests | not implemented | no known completion vector |
 | Badge | implemented (verified live) | goals `/progress/batch` with a timestamp inside the month |
+| Achievements | implemented (claim earned) | `POST achievements-api /users/{id}/{name}/{tier}/claim`; tiers are validated |
 | Local Max | implemented | userscript response patch |
 
 "Implemented (shop generic)" means the item is bought through the same

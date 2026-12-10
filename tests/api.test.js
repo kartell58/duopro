@@ -92,8 +92,28 @@ function fakeGoals(overrides = {}) {
   };
 }
 
-async function withServer(t, { client = fakeClient(), goals = fakeGoals(), config = loadConfig({}) } = {}) {
-  const app = createApp({ config, client, goals, version: '0.1.0', startedAt: Date.now(), logger: null });
+function fakeAchievements() {
+  const state = [
+    { name: 'wildfire', tier: 6, count: 122, tierCounts: [3, 7, 14, 30, 50, 75, 125, 180, 250, 365], shouldShowUnlock: true },
+    { name: 'sage', tier: 1, count: 125, tierCounts: [100, 250], shouldShowUnlock: false },
+  ];
+
+  return {
+    list: async () => ({ ok: true, status: 200, json: { achievements: state.map((entry) => ({ ...entry })) } }),
+    claim: async (jwt, sub, { name, tier }) => {
+      const entry = state.find((candidate) => candidate.name === name);
+      if (!entry || entry.tier !== tier || !entry.shouldShowUnlock) {
+        return { ok: false, status: 400, json: { error: 'NOT_CLAIMABLE' } };
+      }
+      entry.shouldShowUnlock = false;
+      entry.tier += 1;
+      return { ok: true, status: 200, json: {} };
+    },
+  };
+}
+
+async function withServer(t, { client = fakeClient(), goals = fakeGoals(), achievements = fakeAchievements(), config = loadConfig({}) } = {}) {
+  const app = createApp({ config, client, goals, achievements, version: '0.1.0', startedAt: Date.now(), logger: null });
   const server = createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -623,4 +643,80 @@ test('streak farm surfaces upstream failures', async (t) => {
 
   assert.equal(response.status, 502);
   assert.match((await response.json()).error.message, /session creation failed/);
+});
+
+test('achievements route summarizes tiers and claimable entries', async (t) => {
+  const base = await withServer(t);
+  const response = await fetch(`${base}/api/v1/achievements`, {
+    headers: { authorization: `Bearer ${JWT}` },
+  });
+
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.data.total, 2);
+  assert.equal(body.data.claimable, 1);
+  assert.equal(body.data.maxed, 0);
+
+  const wildfire = body.data.achievements.find((entry) => entry.name === 'wildfire');
+  assert.equal(wildfire.tier, 6);
+  assert.equal(wildfire.maxTier, 10);
+  assert.equal(wildfire.nextAt, 125);
+});
+
+test('achievements claim consumes every unlocked tier and stops when none remain', async (t) => {
+  const base = await withServer(t);
+  const response = await fetch(`${base}/api/v1/achievements/claim`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${JWT}` },
+    body: JSON.stringify({}),
+  });
+
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.deepEqual(body.data.claimed, [{ name: 'wildfire', tier: 6 }]);
+  assert.deepEqual(body.data.failed, []);
+});
+
+test('achievements claim can be filtered by name', async (t) => {
+  const base = await withServer(t);
+  const response = await fetch(`${base}/api/v1/achievements/claim`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${JWT}` },
+    body: JSON.stringify({ names: ['sage'] }),
+  });
+
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).data.claimed, []);
+});
+
+test('achievements claim reports failed claims without aborting', async (t) => {
+  const achievements = fakeAchievements();
+  achievements.claim = async () => ({ ok: false, status: 400, json: { error: 'NOT_CLAIMABLE' } });
+
+  const base = await withServer(t, { achievements });
+  const response = await fetch(`${base}/api/v1/achievements/claim`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${JWT}` },
+    body: JSON.stringify({ rounds: 1 }),
+  });
+
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.deepEqual(body.data.failed, [
+    { name: 'wildfire', tier: 6, status: 400, error: 'NOT_CLAIMABLE' },
+  ]);
+});
+
+test('achievements claim validates rounds and requires a jwt', async (t) => {
+  const base = await withServer(t);
+
+  const badRounds = await fetch(`${base}/api/v1/achievements/claim`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${JWT}` },
+    body: JSON.stringify({ rounds: 11 }),
+  });
+  assert.equal(badRounds.status, 400);
+  assert.equal((await badRounds.json()).error.code, 'invalid_rounds');
+
+  assert.equal((await fetch(`${base}/api/v1/achievements`)).status, 401);
 });

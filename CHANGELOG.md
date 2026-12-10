@@ -7,6 +7,20 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-10
+
+### Added
+
+- **Achievements client** for `duolingo-achievements-prod.duolingo.com`:
+  achievement list and per-tier claim.
+- **Achievement status** (`GET /api/v1/achievements`): tier, max tier, count,
+  next target, maxed and claimable per achievement.
+- **Achievement claim** (`POST /api/v1/achievements/claim`): claims every
+  unlocked tier in rounds, with optional name filter and a failed-claim report.
+  The backend validates tiers (`NOT_CLAIMABLE`), so this claims what is earned;
+  maxing an achievement still requires earning its stats (streak, XP, …).
+  Verified live: four tiers claimed, zero failures.
+
 ## [0.4.0] - 2026-12-10
 
 ### Added
