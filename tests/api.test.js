@@ -20,8 +20,48 @@ function fakeClient(overrides = {}) {
   };
 }
 
-async function withServer(t, { client = fakeClient(), config = loadConfig({}) } = {}) {
-  const app = createApp({ config, client, version: '0.1.0', startedAt: Date.now(), logger: null });
+function fakeGoals(overrides = {}) {
+  return {
+    schema: async () => ({
+      ok: true,
+      status: 200,
+      json: {
+        goals: [
+          {
+            goalId: '2025_01_monthly_challenge',
+            metric: 'QUESTS',
+            threshold: 30,
+            badgeId: '2025_01_monthly_challenge',
+            title: { uiString: 'Duo’s Frozen Winter' },
+          },
+        ],
+      },
+    }),
+    progress: async () => ({
+      ok: true,
+      status: 200,
+      json: {
+        goals: { progress: { '2026_12_monthly_challenge': 2 } },
+        badges: {
+          earned: ['2025_01_monthly_challenge'],
+          details: [
+            {
+              badgeId: '2025_01_monthly_challenge',
+              earned: true,
+              earnedTimestamp: '2025-01-15T12:00:00Z',
+              earnedTimezone: 'UTC',
+            },
+          ],
+        },
+      },
+    }),
+    submitProgress: async () => ({ ok: true, status: 200, json: { message: 'SUCCESS' } }),
+    ...overrides,
+  };
+}
+
+async function withServer(t, { client = fakeClient(), goals = fakeGoals(), config = loadConfig({}) } = {}) {
+  const app = createApp({ config, client, goals, version: '0.1.0', startedAt: Date.now(), logger: null });
   const server = createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -281,4 +321,115 @@ test('cors preflight is answered only for allowed origins', async (t) => {
   });
   assert.equal(denied.status, 204);
   assert.equal(denied.headers.get('access-control-allow-origin'), null);
+});
+
+test('badge route submits the monthly threshold with a retroactive timestamp', async (t) => {
+  let submitted = null;
+  const base = await withServer(t, {
+    goals: fakeGoals({
+      submitProgress: async (jwt, sub, payload) => {
+        submitted = { jwt, sub, payload };
+        return { ok: true, status: 200, json: { message: 'SUCCESS' } };
+      },
+    }),
+  });
+
+  const response = await fetch(`${base}/api/v1/badge`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${JWT}` },
+    body: JSON.stringify({ year: 2025, month: 1 }),
+  });
+
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.data.goal_id, '2025_01_monthly_challenge');
+  assert.equal(body.data.badge_id, '2025_01_monthly_challenge');
+  assert.equal(body.data.metric, 'QUESTS');
+  assert.equal(body.data.threshold, 30);
+  assert.equal(body.data.granted, true);
+  assert.equal(body.data.badge.earnedTimestamp, '2025-01-15T12:00:00Z');
+
+  assert.equal(submitted.sub, '123');
+  assert.equal(submitted.jwt, JWT);
+  assert.deepEqual(submitted.payload.metricUpdates, [{ metric: 'QUESTS', quantity: 31 }]);
+  assert.equal(submitted.payload.timestamp, '2025-01-15T12:00:00.000Z');
+  assert.equal(submitted.payload.timezone, 'UTC');
+});
+
+test('badge route honours quantity and timezone overrides', async (t) => {
+  let submitted = null;
+  const base = await withServer(t, {
+    goals: fakeGoals({
+      submitProgress: async (jwt, sub, payload) => {
+        submitted = payload;
+        return { ok: true, status: 200, json: { message: 'SUCCESS' } };
+      },
+    }),
+  });
+
+  const response = await fetch(`${base}/api/v1/badge`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${JWT}` },
+    body: JSON.stringify({ year: 2025, month: 1, quantity: 7, timezone: 'America/Sao_Paulo' }),
+  });
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(submitted.metricUpdates, [{ metric: 'QUESTS', quantity: 7 }]);
+  assert.equal(submitted.timezone, 'America/Sao_Paulo');
+});
+
+test('badge route validates month and year', async (t) => {
+  const base = await withServer(t);
+  for (const body of [
+    { year: 2025, month: 0 },
+    { year: 2025, month: 13 },
+    { year: 1999, month: 1 },
+    { year: 2025, month: 'x' },
+    {},
+  ]) {
+    const response = await fetch(`${base}/api/v1/badge`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${JWT}` },
+      body: JSON.stringify(body),
+    });
+    assert.equal(response.status, 400, JSON.stringify(body));
+  }
+});
+
+test('badge route 404s for a month with no goal in the schema', async (t) => {
+  const base = await withServer(t, {
+    goals: fakeGoals({ schema: async () => ({ ok: true, status: 200, json: { goals: [] } }) }),
+  });
+
+  const response = await fetch(`${base}/api/v1/badge`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${JWT}` },
+    body: JSON.stringify({ year: 2030, month: 5 }),
+  });
+
+  assert.equal(response.status, 404);
+  assert.match((await response.json()).error.message, /no monthly goal/);
+});
+
+test('badge route requires a jwt', async (t) => {
+  const base = await withServer(t);
+  const response = await fetch(`${base}/api/v1/badge`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ year: 2025, month: 1 }),
+  });
+  assert.equal(response.status, 401);
+});
+
+test('badges route returns earned badges and monthly counters', async (t) => {
+  const base = await withServer(t);
+  const response = await fetch(`${base}/api/v1/badges`, {
+    headers: { authorization: `Bearer ${JWT}` },
+  });
+
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.deepEqual(body.data.badges.earned, ['2025_01_monthly_challenge']);
+  assert.deepEqual(body.data.monthly, { '2026_12_monthly_challenge': 2 });
 });

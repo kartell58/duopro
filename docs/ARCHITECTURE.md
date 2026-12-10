@@ -107,6 +107,24 @@ Every call returns `{ status, ok, json, text }`; routes translate upstream
 `401/403` to `401`, `429` to `429` and everything else to `502`, so the caller
 never mistakes an upstream refusal for a local bug.
 
+### Goals client (`src/duolingo/goals.js`)
+
+`goals-api.duolingo.com` is the quest/badge backend used by the web client:
+
+| Method | Upstream |
+| --- | --- |
+| `schema` | `GET /schema?ui_language=…` |
+| `progress` | `GET /users/{sub}/progress?timezone=…&ui_language=…` |
+| `quests` | `GET /users/{sub}/quests` |
+| `submitProgress` | `POST /users/{sub}/progress/batch` |
+| `completeQuest` | `POST /users/{sub}/quests/complete` |
+
+The monthly challenge is a goal with a threshold and a `badgeId`. The batch
+payload carries `timestamp` and `timezone`, and the backend attributes progress
+to the month of that timestamp — the badge route uses the 15th of the requested
+month at 12:00 UTC. `findMonthlyGoal()` and `monthlyTimestamp()` are pure and
+unit-tested.
+
 ## Tests
 
 `node --test`, no mocks of Node's HTTP primitives: API tests boot a real server

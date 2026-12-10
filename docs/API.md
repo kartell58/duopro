@@ -1,9 +1,9 @@
 # API reference
 
 The bridge exposes the half of the original product that lived on its server:
-profile, shop, practice-session XP and story XP. Everything that mutates the
-account is a real call to Duolingo with the caller's own JWT; nothing is
-fabricated.
+profile, shop, practice-session XP, story XP and monthly badges. Everything
+that mutates the account is a real call to Duolingo with the caller's own JWT;
+nothing is fabricated.
 
 ## Authentication
 
@@ -117,6 +117,49 @@ Convenience route for the immersive free-trial item:
 Whether Duolingo accepts it depends on the account and the current campaign; a
 refusal is returned as `502` with the upstream message, never as success.
 
+### `GET /api/v1/badges`
+
+Earned badges plus the current monthly counters from
+`GET goals-api.duolingo.com/users/{sub}/progress`.
+
+```json
+{ "ok": true, "data": {
+  "sub": "123",
+  "badges": { "earned": ["2025_01_monthly_challenge"], "details": [{ "badgeId": "2025_01_monthly_challenge", "earned": true, "earnedTimestamp": "2025-01-15T12:00:00Z" }] },
+  "monthly": { "2026_12_monthly_challenge": 2 }
+} }
+```
+
+### `POST /api/v1/badge`
+
+Claims the monthly badge for `{ "year": 2025, "month": 1 }` (optional
+`quantity`, `timezone`, `uiLanguage`). The bridge:
+
+1. reads the goals schema (`GET /schema?ui_language=en`) and finds the goal whose
+   id starts with `YYYY_MM` and belongs to the monthly family;
+2. posts `{ metric_updates: [{ metric, quantity: threshold + 1 }], timestamp,
+   timezone }` to `POST /users/{sub}/progress/batch`, with the timestamp set to
+   the 15th of the target month at 12:00 UTC. The backend only grants the badge
+   above the threshold, hence the +1;
+3. re-reads progress and reports whether the badge now appears in
+   `badges.details`.
+
+```json
+{ "ok": true, "data": {
+  "goal_id": "2025_01_monthly_challenge",
+  "badge_id": "2025_01_monthly_challenge",
+  "title": "Duo’s Frozen Winter",
+  "metric": "QUESTS", "threshold": 30, "quantity": 31,
+  "timestamp": "2025-01-15T12:00:00.000Z", "timezone": "UTC",
+  "granted": true,
+  "badge": { "badgeId": "2025_01_monthly_challenge", "earned": true, "earnedTimestamp": "2025-01-15T12:00:00Z", "earnedTimezone": "UTC" }
+} }
+```
+
+The timestamp is the whole trick: the goals backend attributes the progress to
+the month of the supplied timestamp, so a past month's challenge completes and
+its badge is granted. Verified live against a real account.
+
 ### `GET /duopro.user.js`
 
 The built userscript, `text/javascript`.
@@ -135,7 +178,7 @@ The paid userscript had ten server-backed actions. Our status per action:
 | Streak | partial | streak follows real XP; repair is a shop item |
 | Gems | not implemented | no known earn vector; the shop only spends them |
 | Quests | not implemented | no known completion vector |
-| Badge | not implemented | monthly badge grant has no documented endpoint |
+| Badge | implemented (verified live) | goals `/progress/batch` with a timestamp inside the month |
 | Local Max | implemented | userscript response patch |
 
 "Implemented (shop generic)" means the item is bought through the same

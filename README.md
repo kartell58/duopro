@@ -28,6 +28,7 @@ xp farm           → POST /sessions + PUT /sessions/{id} with your own cookie
 | XP farm through practice sessions | userscript + server |
 | Story XP | userscript + server |
 | Profile, shop and Super-trial bridge | server |
+| Monthly badge claim and badge status | server (goals-api) |
 | Zero runtime dependencies | everything |
 
 ## Quick start
@@ -81,6 +82,8 @@ field). It never logs or stores the token.
 | `POST` | `/api/v1/farm/story` | `{ "slug": "fr-en-le-passeport" }` |
 | `POST` | `/api/v1/shop/buy` | `{ "itemName": "streak_repair" }` |
 | `POST` | `/api/v1/shop/super` | tries the immersive free trial item |
+| `GET` | `/api/v1/badges` | earned badges + monthly counters |
+| `POST` | `/api/v1/badge` | `{ "year": 2025, "month": 1 }` claims that month's badge |
 
 ```bash
 curl -s http://127.0.0.1:8790/api/v1/health
@@ -94,6 +97,11 @@ curl -s -X POST http://127.0.0.1:8790/api/v1/farm/story \
   -H 'authorization: Bearer <jwt>' \
   -H 'content-type: application/json' \
   -d '{"slug":"fr-en-le-passeport","fromLanguage":"fr","learningLanguage":"en"}'
+
+curl -s -X POST http://127.0.0.1:8790/api/v1/badge \
+  -H 'authorization: Bearer <jwt>' \
+  -H 'content-type: application/json' \
+  -d '{"year":2025,"month":1}'
 ```
 
 Success and failure share one envelope:
@@ -156,7 +164,7 @@ src/
   config.js           env parsing
   logger.js           JSON logger
   shared/             jwt helpers, pure request builders (shared with the userscript)
-  duolingo/client.js  sessions, stories, shop, profile
+  duolingo/         client.js (sessions, stories, shop, profile), goals.js (badges)
   http/               router, routes, respond, ratelimit, errors
   userscript/
     header.txt        tampermonkey metadata

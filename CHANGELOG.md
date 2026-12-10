@@ -7,6 +7,20 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-10
+
+### Added
+
+- **Goals client** for `goals-api.duolingo.com`: schema, progress, quests,
+  `progress/batch` and `quests/complete`.
+- **Monthly badge claim** (`POST /api/v1/badge`): reads the goals schema for the
+  requested month, submits the goal threshold + 1 with a timestamp inside that
+  month and reports whether the badge was granted. Verified live: January 2025
+  and June 2024 badges were granted on a real account; the backend only grants
+  above the threshold, which the route accounts for.
+- **Badge status** (`GET /api/v1/badges`): earned badges plus the current
+  monthly counters.
+
 ## [0.1.0] - 2026-12-10
 
 ### Added

@@ -6,6 +6,7 @@ import { createRouter } from './http/router.js';
 import { createRoutes } from './http/routes.js';
 import { createRateLimiter } from './http/ratelimit.js';
 import { fail, json, text } from './http/respond.js';
+import { createGoalsClient } from './duolingo/goals.js';
 import {
   HttpError,
   badRequest,
@@ -52,11 +53,12 @@ function corsHeaders(origin, allowed) {
 export function createApp({
   config,
   client,
+  goals = createGoalsClient({ config }),
   version = '0.1.0',
   startedAt = Date.now(),
   logger,
 }) {
-  const routes = createRoutes({ config, client, version, startedAt });
+  const routes = createRoutes({ config, client, goals, version, startedAt });
   const router = createRouter(routes);
   const limiter = createRateLimiter({ ...config.rateLimit });
   const sweepTimer = setInterval(() => limiter.sweep(), config.rateLimit.windowMs);

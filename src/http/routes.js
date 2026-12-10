@@ -1,7 +1,9 @@
 import { bearerToken, subjectFromJwt } from '../shared/auth.js';
+import { findMonthlyGoal, monthlyTimestamp } from '../duolingo/goals.js';
 import {
   badGateway,
   badRequest,
+  notFound,
   tooManyRequests,
   unauthorized,
 } from './errors.js';
@@ -46,7 +48,7 @@ function upstreamJson(result, what) {
   return result.json;
 }
 
-export function createRoutes({ config, client, version, startedAt }) {
+export function createRoutes({ config, client, goals, version, startedAt }) {
   const languagePair = async (token, sub, body) => {
     if (body?.fromLanguage && body?.learningLanguage) {
       return { fromLanguage: body.fromLanguage, learningLanguage: body.learningLanguage };
@@ -88,6 +90,8 @@ export function createRoutes({ config, client, version, startedAt }) {
             'POST /api/v1/farm/story',
             'POST /api/v1/shop/buy',
             'POST /api/v1/shop/super',
+            'GET /api/v1/badges',
+            'POST /api/v1/badge',
             'GET /duopro.user.js',
           ],
           limits: {
@@ -216,6 +220,77 @@ export function createRoutes({ config, client, version, startedAt }) {
         const result = await client.buySuperTrial(token, sub, { fromLanguage, learningLanguage });
         upstreamJson(result, 'activate super trial');
         ok(res, { sub, activated: true });
+      },
+    },
+    {
+      method: 'GET',
+      path: '/api/v1/badges',
+      handler: async ({ req, res, body, url }) => {
+        const { token, sub } = requireToken(req, body);
+        const timezone = url.searchParams.get('timezone') || 'UTC';
+        const progress = await goals.progress(token, sub, { timezone });
+        const data = upstreamJson(progress, 'get badges');
+        const monthly = Object.fromEntries(
+          Object.entries(data?.goals?.progress || {}).filter(([key]) => key.includes('monthly')),
+        );
+        ok(res, { sub, badges: data?.badges ?? {}, monthly });
+      },
+    },
+    {
+      method: 'POST',
+      path: '/api/v1/badge',
+      handler: async ({ req, res, body }) => {
+        const { token, sub } = requireToken(req, body);
+
+        const year = Number(body?.year);
+        const month = Number(body?.month);
+        if (!Number.isInteger(year) || year < 2021 || year > 2100) {
+          throw badRequest('year must be an integer between 2021 and 2100', 'invalid_year');
+        }
+        if (!Number.isInteger(month) || month < 1 || month > 12) {
+          throw badRequest('month must be an integer between 1 and 12', 'invalid_month');
+        }
+
+        const timezone = typeof body?.timezone === 'string' && body.timezone ? body.timezone : 'UTC';
+        const uiLanguage = typeof body?.uiLanguage === 'string' && body.uiLanguage ? body.uiLanguage : 'en';
+
+        const schema = upstreamJson(await goals.schema(token, { uiLanguage }), 'goals schema');
+        const goal = findMonthlyGoal(schema, { year, month });
+        if (!goal) throw notFound(`no monthly goal for ${year}-${String(month).padStart(2, '0')}`);
+
+        const quantity =
+          Number.isInteger(body?.quantity) && body.quantity > 0
+            ? body.quantity
+            : (Number(goal.threshold) || 0) + 1;
+        const timestamp = monthlyTimestamp({ year, month });
+
+        upstreamJson(
+          await goals.submitProgress(token, sub, {
+            metricUpdates: [{ metric: goal.metric || 'QUESTS', quantity }],
+            timestamp,
+            timezone,
+          }),
+          'submit monthly progress',
+        );
+
+        const progress = await goals.progress(token, sub, { timezone, uiLanguage });
+        const data = progress.ok ? progress.json : null;
+        const badge =
+          (data?.badges?.details || []).find((entry) => entry?.badgeId === goal.badgeId) || null;
+
+        ok(res, {
+          sub,
+          goal_id: goal.goalId,
+          badge_id: goal.badgeId,
+          title: goal.title?.uiString || null,
+          metric: goal.metric || 'QUESTS',
+          threshold: goal.threshold,
+          quantity,
+          timestamp,
+          timezone,
+          granted: Boolean(badge),
+          badge,
+        });
       },
     },
   ];
