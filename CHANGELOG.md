@@ -1,0 +1,38 @@
+# Changelog
+
+All notable changes to this project are documented here.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
+this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-10
+
+### Added
+
+- **Userscript** (`duopro.user.js`) bundled from ESM sources by a zero-dependency
+  build script: solver, auto-solve loop, local Super/Max unlock, lesson and story
+  shorteners, XP and story farm buttons, shadow-DOM panel with status, stats and
+  a terminal log.
+- **Challenge planner** covering choice, tap-token, word-bank index, pair
+  matching, typing, table, reverse-translation, speaking-skip, chess, math and
+  generic story shapes, with an explicit fallback instead of a silent guess.
+- **DOM executor** with React fiber challenge discovery, native input setters,
+  token matching that strips ruby/furigana, indexed clicks, pair sequences and
+  math grading through the challenge's own grading function.
+- **Local unlocks** through `fetch` and `XMLHttpRequest` response patches:
+  Super/Max user payload, one-challenge sessions, header-only stories.
+- **XP farm** through practice sessions and story completion using the page
+  cookie; honest error reporting when a cross-origin call is refused.
+- **Node bridge** with a zero-dependency HTTP server: profile, shop, Super trial,
+  session XP farm, story XP, JSON envelopes, per-address rate limiting and CORS.
+- **Shared pure modules** for JWT payload parsing and Duolingo request builders,
+  used by both the bridge and the userscript.
+- **Docs and tooling**: `README.md`, `docs/ARCHITECTURE.md`, `.env.example`,
+  `scripts/build-userscript.mjs --check` for bundle drift.
+- **Test suite** of 54 tests over `node --test`: JWT parsing, payload builders,
+  planner branches, response patches, settings merge and the HTTP API contract.
+
+[Unreleased]: https://github.com/kartell58/duopro/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/kartell58/duopro/releases/tag/v0.1.0

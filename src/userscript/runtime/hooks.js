@@ -1,0 +1,104 @@
+import { patchUserPayload, shortenSession, shortenStory } from '../core/patch.js';
+import { log, state } from './state.js';
+
+const USER_RE = /https?:\/\/(?:[a-z0-9-]+\.)?duolingo\.[a-z]{2,6}(?:\.[a-z]{2})?\/\d{4}-\d{2}-\d{2}\/users\//i;
+const STORY_RE = /https?:\/\/stories\.duolingo\.com\/api2\/stories\//i;
+const SESSION_RE = /\/2023-05-23\/sessions(?:\?|$)/;
+
+function pendingPatches(url, method) {
+  const kinds = [];
+  if (state.settings.superUnlock && method === 'GET' && USER_RE.test(url) && !url.includes('/shop-items')) {
+    kinds.push('user');
+  }
+  if (state.settings.storyShortener && method === 'GET' && STORY_RE.test(url)) {
+    kinds.push('story');
+  }
+  if (state.settings.lessonShortener && method === 'POST' && SESSION_RE.test(url)) {
+    kinds.push('session');
+  }
+  return kinds;
+}
+
+function applyPatch(kind, data) {
+  if (kind === 'user') return patchUserPayload(data);
+  if (kind === 'story') return shortenStory(data);
+  if (kind === 'session') return shortenSession(data);
+  return data;
+}
+
+function patchJson(text, kinds) {
+  let data = JSON.parse(text);
+  for (const kind of kinds) data = applyPatch(kind, data);
+  return JSON.stringify(data);
+}
+
+export function installHooks() {
+  installFetchHook();
+  installXhrHook();
+}
+
+function installFetchHook() {
+  const nativeFetch = window.fetch;
+  if (!nativeFetch || nativeFetch.__duopro) return;
+
+  const hooked = async function (resource, init) {
+    const request = resource instanceof Request ? resource : null;
+    const url = request ? request.url : String(resource);
+    const method = String(init?.method || request?.method || 'GET').toUpperCase();
+    const kinds = pendingPatches(url, method);
+    const response = await nativeFetch.apply(this, arguments);
+    if (!kinds.length) return response;
+
+    try {
+      const patched = patchJson(await response.clone().text(), kinds);
+      log(`hook ${kinds.join('+')}: resposta modificada`);
+      return new Response(patched, {
+        status: response.status,
+        statusText: response.statusText,
+        headers: { 'content-type': 'application/json' },
+      });
+    } catch (error) {
+      log(`hook ${kinds.join('+')} falhou: ${error.message}`, 'warn');
+      return response;
+    }
+  };
+
+  hooked.__duopro = true;
+  window.fetch = hooked;
+}
+
+function installXhrHook() {
+  const proto = XMLHttpRequest.prototype;
+  if (proto.__duopro) return;
+
+  const nativeOpen = proto.open;
+  const nativeSend = proto.send;
+
+  proto.open = function (method, url, ...rest) {
+    this.__duoproRequest = { method: String(method).toUpperCase(), url: String(url) };
+    return nativeOpen.call(this, method, url, ...rest);
+  };
+
+  proto.send = function (...args) {
+    const info = this.__duoproRequest;
+    const kinds = info ? pendingPatches(info.url, info.method) : [];
+
+    if (kinds.length) {
+      this.addEventListener('readystatechange', function () {
+        if (this.readyState !== 4 || this.status < 200 || this.status >= 300) return;
+        try {
+          const patched = patchJson(this.responseText, kinds);
+          Object.defineProperty(this, 'responseText', { configurable: true, value: patched });
+          Object.defineProperty(this, 'response', { configurable: true, value: patched });
+          log(`hook xhr ${kinds.join('+')}: resposta modificada`);
+        } catch (error) {
+          log(`hook xhr falhou: ${error.message}`, 'warn');
+        }
+      });
+    }
+
+    return nativeSend.apply(this, args);
+  };
+
+  proto.__duopro = true;
+}

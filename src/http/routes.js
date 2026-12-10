@@ -1,0 +1,222 @@
+import { bearerToken, subjectFromJwt } from '../shared/auth.js';
+import {
+  badGateway,
+  badRequest,
+  tooManyRequests,
+  unauthorized,
+} from './errors.js';
+import { ok } from './respond.js';
+
+function tokenFrom(req, body) {
+  const fromHeader = bearerToken(req.headers?.authorization);
+  if (fromHeader) return fromHeader;
+  if (typeof body?.jwt === 'string' && body.jwt.trim()) return body.jwt.trim();
+  return null;
+}
+
+function requireToken(req, body) {
+  const token = tokenFrom(req, body);
+  if (!token) throw unauthorized('send the duolingo jwt as "Authorization: Bearer <jwt>" or {"jwt":"..."}');
+  try {
+    return { token, sub: subjectFromJwt(token) };
+  } catch (error) {
+    throw unauthorized(`invalid jwt: ${error.message}`);
+  }
+}
+
+function upstreamError(result, what) {
+  if (result.status === 401 || result.status === 403) {
+    throw unauthorized(`${what}: duolingo rejected the jwt (${result.status})`);
+  }
+  if (result.status === 429) {
+    const retryAfter = Number(result.json?.retry_after) || undefined;
+    throw tooManyRequests(`${what}: duolingo rate limit`, retryAfter);
+  }
+  const message =
+    result.json?.message ||
+    result.json?.error ||
+    result.json?.detail ||
+    (typeof result.text === 'string' && result.text.slice(0, 160)) ||
+    `upstream status ${result.status}`;
+  throw badGateway(`${what}: ${message}`);
+}
+
+function upstreamJson(result, what) {
+  if (!result.ok) upstreamError(result, what);
+  return result.json;
+}
+
+export function createRoutes({ config, client, version, startedAt }) {
+  const languagePair = async (token, sub, body) => {
+    if (body?.fromLanguage && body?.learningLanguage) {
+      return { fromLanguage: body.fromLanguage, learningLanguage: body.learningLanguage };
+    }
+    const user = upstreamJson(
+      await client.getUser(sub, { jwt: token, fields: 'fromLanguage,learningLanguage' }),
+      'get user',
+    );
+    return {
+      fromLanguage: body?.fromLanguage || user.fromLanguage || config.duolingo.defaultFromLanguage,
+      learningLanguage: body?.learningLanguage || user.learningLanguage || config.duolingo.defaultLearningLanguage,
+    };
+  };
+
+  return [
+    {
+      method: 'GET',
+      path: '/api/v1/health',
+      handler: ({ res }) =>
+        ok(res, {
+          status: 'ok',
+          version,
+          uptime_ms: Date.now() - startedAt,
+        }),
+    },
+    {
+      method: 'GET',
+      path: '/api/v1/meta',
+      handler: ({ res }) =>
+        ok(res, {
+          name: 'duopro',
+          version,
+          endpoints: [
+            'GET /api/v1/health',
+            'GET /api/v1/meta',
+            'GET /api/v1/user',
+            'GET /api/v1/shop',
+            'POST /api/v1/farm/xp',
+            'POST /api/v1/farm/story',
+            'POST /api/v1/shop/buy',
+            'POST /api/v1/shop/super',
+            'GET /duopro.user.js',
+          ],
+          limits: {
+            lessons_per_request: 50,
+            body_bytes: config.maxBodyBytes,
+            rate_limit_per_min: config.rateLimit.max,
+          },
+          defaults: {
+            story_slug: config.duolingo.defaultStorySlug,
+            from_language: config.duolingo.defaultFromLanguage,
+            learning_language: config.duolingo.defaultLearningLanguage,
+          },
+        }),
+    },
+    {
+      method: 'GET',
+      path: '/api/v1/user',
+      handler: async ({ req, res, body }) => {
+        const { token, sub } = requireToken(req, body);
+        const user = upstreamJson(
+          await client.getUser(sub, { jwt: token }),
+          'get user',
+        );
+        ok(res, { sub, user });
+      },
+    },
+    {
+      method: 'POST',
+      path: '/api/v1/farm/xp',
+      handler: async ({ req, res, body }) => {
+        const { token, sub } = requireToken(req, body);
+        const lessons = body?.lessons === undefined ? 1 : Number(body.lessons);
+        if (!Number.isInteger(lessons) || lessons < 1 || lessons > 50) {
+          throw badRequest('lessons must be an integer between 1 and 50', 'invalid_lessons');
+        }
+
+        const { fromLanguage, learningLanguage } = await languagePair(token, sub, body);
+        const runs = [];
+        let xp = 0;
+
+        for (let i = 0; i < lessons; i += 1) {
+          const run = await client.farmLesson(token, {
+            fromLanguage,
+            learningLanguage,
+            challengeTypes: body?.challengeTypes,
+          });
+          runs.push(run);
+          xp += run.xpGain;
+          if (!run.ok) break;
+        }
+
+        const completed = runs.filter((run) => run.ok).length;
+        if (completed === 0) {
+          upstreamError(
+            { status: 502, ok: false, json: { message: runs[0]?.error } },
+            'farm xp',
+          );
+        }
+
+        ok(res, {
+          sub,
+          lessons_completed: completed,
+          xp_gained: xp,
+          runs,
+        });
+      },
+    },
+    {
+      method: 'POST',
+      path: '/api/v1/farm/story',
+      handler: async ({ req, res, body }) => {
+        const { token, sub } = requireToken(req, body);
+        const { fromLanguage, learningLanguage } = await languagePair(token, sub, body);
+
+        const result = await client.completeStory(token, {
+          slug: body?.slug || config.duolingo.defaultStorySlug,
+          fromLanguage,
+          learningLanguage,
+          happyHourBonusXp: body?.happyHourBonusXp,
+        });
+
+        if (!result.ok) {
+          upstreamError(
+            { status: result.status, ok: false, json: { message: result.error } },
+            'farm story',
+          );
+        }
+
+        ok(res, { sub, awarded_xp: result.awardedXp });
+      },
+    },
+    {
+      method: 'GET',
+      path: '/api/v1/shop',
+      handler: async ({ req, res, body }) => {
+        const { token } = requireToken(req, body);
+        const items = upstreamJson(await client.getShopItems(token), 'get shop');
+        ok(res, items);
+      },
+    },
+    {
+      method: 'POST',
+      path: '/api/v1/shop/buy',
+      handler: async ({ req, res, body }) => {
+        const { token, sub } = requireToken(req, body);
+        if (!body?.itemName) throw badRequest('itemName is required', 'invalid_item');
+        const { fromLanguage, learningLanguage } = await languagePair(token, sub, body);
+
+        const result = await client.buyShopItem(token, sub, {
+          itemName: body.itemName,
+          productId: body.productId,
+          fromLanguage,
+          learningLanguage,
+          extra: body.extra && typeof body.extra === 'object' ? body.extra : {},
+        });
+        upstreamJson(result, 'buy shop item');
+        ok(res, { sub, item: body.itemName, purchased: true });
+      },
+    },
+    {
+      method: 'POST',
+      path: '/api/v1/shop/super',
+      handler: async ({ req, res, body }) => {
+        const { token, sub } = requireToken(req, body);
+        const { fromLanguage, learningLanguage } = await languagePair(token, sub, body);
+        const result = await client.buySuperTrial(token, sub, { fromLanguage, learningLanguage });
+        upstreamJson(result, 'activate super trial');
+        ok(res, { sub, activated: true });
+      },
+    },
+  ];
+}

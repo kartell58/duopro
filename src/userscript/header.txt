@@ -1,0 +1,13 @@
+// ==UserScript==
+// @name         DuoPRO Open
+// @namespace    https://econal.dev/duopro
+// @version      {{VERSION}}
+// @description  Open Duolingo companion: solver, local Super unlock, lesson tools and XP bridge.
+// @author       kartell58
+// @license      MIT
+// @match        *://*.duolingo.com/*
+// @match        *://*.duolingo.cn/*
+// @run-at       document-start
+// @grant        none
+// @noframes
+// ==/UserScript==
