@@ -1,5 +1,7 @@
 import { DEFAULT_SETTINGS, mergeSettings } from '../core/store.js';
 
+export const pageWindow = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+
 const SETTINGS_KEY = 'duopro.settings.v1';
 const STATS_KEY = 'duopro.stats.v1';
 

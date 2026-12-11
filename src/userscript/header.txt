@@ -5,9 +5,10 @@
 // @description  Open Duolingo companion: solver, local Super unlock, lesson tools and XP bridge.
 // @author       kartell58
 // @license      MIT
-// @match        *://*.duolingo.com/*
-// @match        *://*.duolingo.cn/*
+// @match        https://*.duolingo.com/*
+// @match        https://*.duolingo.cn/*
 // @run-at       document-start
-// @grant        none
+// @grant        unsafeWindow
+// @grant        GM_info
 // @noframes
 // ==/UserScript==

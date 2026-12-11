@@ -5,10 +5,11 @@
 // @description  Open Duolingo companion: solver, local Super unlock, lesson tools and XP bridge.
 // @author       kartell58
 // @license      MIT
-// @match        *://*.duolingo.com/*
-// @match        *://*.duolingo.cn/*
+// @match        https://*.duolingo.com/*
+// @match        https://*.duolingo.cn/*
 // @run-at       document-start
-// @grant        none
+// @grant        unsafeWindow
+// @grant        GM_info
 // @noframes
 // ==/UserScript==
 
@@ -153,6 +154,8 @@ function mergeSettings(base = DEFAULT_SETTINGS, stored = {}) {
   return merged;
 }
 
+const pageWindow = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+
 const SETTINGS_KEY = 'duopro.settings.v1';
 const STATS_KEY = 'duopro.stats.v1';
 
@@ -236,6 +239,10 @@ function log(message, level = 'info') {
   emit();
 }
 
+const pageXHR = pageWindow.XMLHttpRequest || XMLHttpRequest;
+const PageResponse = pageWindow.Response || Response;
+const PageRequest = pageWindow.Request || Request;
+
 const USER_RE = /https?:\/\/(?:[a-z0-9-]+\.)?duolingo\.[a-z]{2,6}(?:\.[a-z]{2})?\/\d{4}-\d{2}-\d{2}\/users\//i;
 const STORY_RE = /https?:\/\/stories\.duolingo\.com\/api2\/stories\//i;
 const SESSION_RE = /\/2023-05-23\/sessions(?:\?|$)/;
@@ -268,17 +275,25 @@ function patchJson(text, kinds) {
 }
 
 function installHooks() {
-  installFetchHook();
-  installXhrHook();
+  try {
+    installFetchHook();
+  } catch (error) {
+    console.error('[DuoPRO] falha no hook fetch:', error);
+  }
+  try {
+    installXhrHook();
+  } catch (error) {
+    console.error('[DuoPRO] falha no hook xhr:', error);
+  }
 }
 
 function installFetchHook() {
-  const nativeFetch = window.fetch;
-  if (!nativeFetch || nativeFetch.__duopro) return;
+  const nativeFetch = pageWindow.fetch;
+  if (typeof nativeFetch !== 'function' || nativeFetch.__duopro) return;
 
   const hooked = async function (resource, init) {
-    const request = resource instanceof Request ? resource : null;
-    const url = request ? request.url : String(resource);
+    const request = typeof PageRequest !== 'undefined' && resource instanceof PageRequest ? resource : null;
+    const url = request ? request.url : String(resource?.url || resource);
     const method = String(init?.method || request?.method || 'GET').toUpperCase();
     const kinds = pendingPatches(url, method);
     const response = await nativeFetch.apply(this, arguments);
@@ -287,7 +302,7 @@ function installFetchHook() {
     try {
       const patched = patchJson(await response.clone().text(), kinds);
       log(`hook ${kinds.join('+')}: resposta modificada`);
-      return new Response(patched, {
+      return new PageResponse(patched, {
         status: response.status,
         statusText: response.statusText,
         headers: { 'content-type': 'application/json' },
@@ -299,18 +314,18 @@ function installFetchHook() {
   };
 
   hooked.__duopro = true;
-  window.fetch = hooked;
+  pageWindow.fetch = hooked;
 }
 
 function installXhrHook() {
-  const proto = XMLHttpRequest.prototype;
-  if (proto.__duopro) return;
+  const proto = pageXHR && pageXHR.prototype;
+  if (!proto || proto.__duopro) return;
 
   const nativeOpen = proto.open;
   const nativeSend = proto.send;
 
   proto.open = function (method, url, ...rest) {
-    this.__duoproRequest = { method: String(method).toUpperCase(), url: String(url) };
+    this.__duoproRequest = { method: String(method || 'GET').toUpperCase(), url: String(url) };
     return nativeOpen.call(this, method, url, ...rest);
   };
 
@@ -1258,17 +1273,18 @@ const CSS = `
 * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
 button { font: inherit; cursor: pointer; border: 0; }
 #launcher {
-  position: fixed; right: 18px; bottom: 18px; z-index: 2147483647;
+  position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); z-index: 2147483647;
   width: 52px; height: 52px; border-radius: 16px;
   background: linear-gradient(145deg, #10241a, #07130d);
   color: #8df5b1; border: 1px solid #2c6b45;
   box-shadow: 0 10px 30px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.08);
   font-weight: 800; font-size: 15px; letter-spacing: .5px;
+  touch-action: manipulation;
 }
 #launcher:hover { border-color: #4ac47c; }
 #panel {
-  position: fixed; right: 18px; bottom: 82px; z-index: 2147483647;
-  width: 344px; max-height: min(70vh, 640px); overflow: auto;
+  position: fixed; right: 16px; bottom: calc(78px + env(safe-area-inset-bottom, 0px)); z-index: 2147483647;
+  width: min(344px, calc(100vw - 24px)); max-height: min(70vh, 640px); overflow: auto;
   padding: 14px; border-radius: 18px;
   background: rgba(9, 15, 12, .96);
   color: #d7e4dc; border: 1px solid #24382d;
@@ -1397,11 +1413,11 @@ function runButton(button, label, task) {
 }
 
 function mountUi() {
+  if (document.getElementById('duopro-host')) return;
   const host = document.createElement('div');
   host.id = 'duopro-host';
   const root = host.attachShadow({ mode: 'open' });
   root.innerHTML = `<style>${CSS}</style>${TEMPLATE}`;
-  document.documentElement.appendChild(host);
 
   const panel = root.getElementById('panel');
   const statusEl = root.getElementById('status');
@@ -1411,12 +1427,16 @@ function mountUi() {
   const autoBtn = root.getElementById('auto');
   const solveBtn = root.getElementById('solve');
 
+  if (!panel || !statusEl || !solvedEl || !xpEl || !logEl || !autoBtn || !solveBtn) {
+    throw new Error('estrutura da UI incompleta');
+  }
+
   panel.hidden = !state.settings.showPanel;
 
-  root.getElementById('launcher').addEventListener('click', () => {
+  root.getElementById('launcher')?.addEventListener('click', () => {
     setSetting('showPanel', panel.hidden);
   });
-  root.getElementById('close').addEventListener('click', () => setSetting('showPanel', false));
+  root.getElementById('close')?.addEventListener('click', () => setSetting('showPanel', false));
 
   solveBtn.addEventListener(
     'click',
@@ -1447,13 +1467,13 @@ function mountUi() {
     );
   }
 
-  root.getElementById('reset').addEventListener('click', () => {
+  root.getElementById('reset')?.addEventListener('click', () => {
     resetStats();
     log('estatísticas resetadas');
   });
 
   root.addEventListener('click', (event) => {
-    const button = event.target.closest?.('[data-key]');
+    const button = event.target?.closest?.('[data-key]');
     if (!button) return;
     setSetting(button.dataset.key, !state.settings[button.dataset.key]);
   });
@@ -1481,6 +1501,8 @@ function mountUi() {
     logEl.scrollTop = logEl.scrollHeight;
   }
 
+  (document.body || document.documentElement).appendChild(host);
+  document.documentElement.dataset.duopro = '1';
   subscribe(render);
   render();
 }
@@ -1491,6 +1513,8 @@ installHooks();
 
 let busy = false;
 let solvedFor = null;
+let tickTimer = null;
+let remountObserver = null;
 
 function challengeSignature() {
   const header = document.querySelector('[data-test="challenge-header"]');
@@ -1518,19 +1542,62 @@ async function tick() {
   }
 }
 
-function boot() {
-  if (document.getElementById('duopro-host')) return;
-  mountUi();
-  setInterval(tick, 500);
-  log(`DuoPRO Open v${state.version} pronto`);
+function ensureUi() {
+  if (document.getElementById('duopro-host')) return true;
+  if (!document.body) return false;
+  try {
+    mountUi();
+    log(`DuoPRO Open v${state.version} pronto`);
+    console.log(`[DuoPRO] UI montada (v${state.version})`);
+    return true;
+  } catch (error) {
+    console.error('[DuoPRO] falha ao montar UI:', error);
+    return false;
+  }
 }
 
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', boot, { once: true });
-} else {
-  boot();
+function startTick() {
+  if (tickTimer) return;
+  tickTimer = setInterval(tick, 500);
 }
+
+function watchRemount() {
+  if (remountObserver || !document.body) return;
+  remountObserver = new MutationObserver(() => {
+    if (!document.getElementById('duopro-host')) ensureUi();
+  });
+  remountObserver.observe(document.body, { childList: true });
+}
+
+function boot() {
+  if (!ensureUi()) {
+    setTimeout(boot, 50);
+    return;
+  }
+  startTick();
+  watchRemount();
+}
+
+function scheduleBoot() {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot, { once: true });
+  } else {
+    boot();
+  }
+}
+
+scheduleBoot();
 
 // Small console handle for power users and for the tests to poke at.
-window.__duopro = { state, solveCurrent, tick };
+const api = { state, solveCurrent, tick };
+try {
+  pageWindow.__duopro = api;
+} catch {
+  /* ignore cross-context exposure failures */
+}
+try {
+  window.__duopro = api;
+} catch {
+  /* ignore */
+}
 })();

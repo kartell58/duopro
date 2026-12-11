@@ -1,5 +1,9 @@
 import { patchUserPayload, shortenSession, shortenStory } from '../core/patch.js';
-import { log, state } from './state.js';
+import { log, pageWindow, state } from './state.js';
+
+const pageXHR = pageWindow.XMLHttpRequest || XMLHttpRequest;
+const PageResponse = pageWindow.Response || Response;
+const PageRequest = pageWindow.Request || Request;
 
 const USER_RE = /https?:\/\/(?:[a-z0-9-]+\.)?duolingo\.[a-z]{2,6}(?:\.[a-z]{2})?\/\d{4}-\d{2}-\d{2}\/users\//i;
 const STORY_RE = /https?:\/\/stories\.duolingo\.com\/api2\/stories\//i;
@@ -33,17 +37,25 @@ function patchJson(text, kinds) {
 }
 
 export function installHooks() {
-  installFetchHook();
-  installXhrHook();
+  try {
+    installFetchHook();
+  } catch (error) {
+    console.error('[DuoPRO] falha no hook fetch:', error);
+  }
+  try {
+    installXhrHook();
+  } catch (error) {
+    console.error('[DuoPRO] falha no hook xhr:', error);
+  }
 }
 
 function installFetchHook() {
-  const nativeFetch = window.fetch;
-  if (!nativeFetch || nativeFetch.__duopro) return;
+  const nativeFetch = pageWindow.fetch;
+  if (typeof nativeFetch !== 'function' || nativeFetch.__duopro) return;
 
   const hooked = async function (resource, init) {
-    const request = resource instanceof Request ? resource : null;
-    const url = request ? request.url : String(resource);
+    const request = typeof PageRequest !== 'undefined' && resource instanceof PageRequest ? resource : null;
+    const url = request ? request.url : String(resource?.url || resource);
     const method = String(init?.method || request?.method || 'GET').toUpperCase();
     const kinds = pendingPatches(url, method);
     const response = await nativeFetch.apply(this, arguments);
@@ -52,7 +64,7 @@ function installFetchHook() {
     try {
       const patched = patchJson(await response.clone().text(), kinds);
       log(`hook ${kinds.join('+')}: resposta modificada`);
-      return new Response(patched, {
+      return new PageResponse(patched, {
         status: response.status,
         statusText: response.statusText,
         headers: { 'content-type': 'application/json' },
@@ -64,18 +76,18 @@ function installFetchHook() {
   };
 
   hooked.__duopro = true;
-  window.fetch = hooked;
+  pageWindow.fetch = hooked;
 }
 
 function installXhrHook() {
-  const proto = XMLHttpRequest.prototype;
-  if (proto.__duopro) return;
+  const proto = pageXHR && pageXHR.prototype;
+  if (!proto || proto.__duopro) return;
 
   const nativeOpen = proto.open;
   const nativeSend = proto.send;
 
   proto.open = function (method, url, ...rest) {
-    this.__duoproRequest = { method: String(method).toUpperCase(), url: String(url) };
+    this.__duoproRequest = { method: String(method || 'GET').toUpperCase(), url: String(url) };
     return nativeOpen.call(this, method, url, ...rest);
   };
 

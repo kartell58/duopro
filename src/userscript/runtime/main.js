@@ -1,7 +1,7 @@
 import { installHooks } from './hooks.js';
 import { mountUi } from './ui.js';
 import { clickNext, canAdvance, hasChallengeOnScreen, isGraded, solveCurrent } from './solver.js';
-import { log, state } from './state.js';
+import { log, pageWindow, state } from './state.js';
 
 // Hooks have to exist before React captures a reference to fetch/XHR, so they
 // are installed at document-start, outside the DOM-ready path.
@@ -9,6 +9,8 @@ installHooks();
 
 let busy = false;
 let solvedFor = null;
+let tickTimer = null;
+let remountObserver = null;
 
 function challengeSignature() {
   const header = document.querySelector('[data-test="challenge-header"]');
@@ -36,18 +38,61 @@ async function tick() {
   }
 }
 
-function boot() {
-  if (document.getElementById('duopro-host')) return;
-  mountUi();
-  setInterval(tick, 500);
-  log(`DuoPRO Open v${state.version} pronto`);
+function ensureUi() {
+  if (document.getElementById('duopro-host')) return true;
+  if (!document.body) return false;
+  try {
+    mountUi();
+    log(`DuoPRO Open v${state.version} pronto`);
+    console.log(`[DuoPRO] UI montada (v${state.version})`);
+    return true;
+  } catch (error) {
+    console.error('[DuoPRO] falha ao montar UI:', error);
+    return false;
+  }
 }
 
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', boot, { once: true });
-} else {
-  boot();
+function startTick() {
+  if (tickTimer) return;
+  tickTimer = setInterval(tick, 500);
 }
+
+function watchRemount() {
+  if (remountObserver || !document.body) return;
+  remountObserver = new MutationObserver(() => {
+    if (!document.getElementById('duopro-host')) ensureUi();
+  });
+  remountObserver.observe(document.body, { childList: true });
+}
+
+function boot() {
+  if (!ensureUi()) {
+    setTimeout(boot, 50);
+    return;
+  }
+  startTick();
+  watchRemount();
+}
+
+function scheduleBoot() {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot, { once: true });
+  } else {
+    boot();
+  }
+}
+
+scheduleBoot();
 
 // Small console handle for power users and for the tests to poke at.
-window.__duopro = { state, solveCurrent, tick };
+const api = { state, solveCurrent, tick };
+try {
+  pageWindow.__duopro = api;
+} catch {
+  /* ignore cross-context exposure failures */
+}
+try {
+  window.__duopro = api;
+} catch {
+  /* ignore */
+}
