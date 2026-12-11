@@ -10,5 +10,10 @@
 // @run-at       document-start
 // @grant        unsafeWindow
 // @grant        GM_info
+// @grant        GM_xmlhttpRequest
+// @connect      goals-api.duolingo.com
+// @connect      duolingo-achievements-prod.duolingo.com
+// @connect      www.duolingo.com
+// @connect      stories.duolingo.com
 // @noframes
 // ==/UserScript==

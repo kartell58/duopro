@@ -1,4 +1,13 @@
 import { farmStory, farmXp } from './farm.js';
+import {
+  addStreakFreeze,
+  claimAchievements,
+  claimGems,
+  claimMonthlyBadge,
+  farmStreakDays,
+  farmXpTarget,
+  maximizeAchievements,
+} from './account.js';
 import { bumpStats, log, resetStats, setSetting, setStatus, state, subscribe } from './state.js';
 import { solveCurrent } from './solver.js';
 
@@ -73,6 +82,15 @@ header { display: flex; align-items: center; justify-content: space-between; gap
   font-size: 11px; color: #6f8a7b;
 }
 .stats b { color: #b9ffd4; font-variant-numeric: tabular-nums; }
+.field {
+  flex: 1; min-width: 0; padding: 9px 10px; border-radius: 10px;
+  background: #09120d; color: #d7e4dc; border: 1px solid #24382d;
+  font-size: 12px; font-weight: 600;
+}
+.field::placeholder { color: #52685c; }
+.field:focus { outline: none; border-color: #3a5c49; }
+.field-sm { max-width: 84px; }
+.field-xs { max-width: 72px; }
 .log {
   margin-top: 10px; padding: 8px 10px; height: 92px; overflow: auto;
   border-radius: 10px; background: #060d09; border: 1px solid #14231a;
@@ -116,6 +134,35 @@ const TEMPLATE = `
     <div class="row">
       <button class="btn" data-action="xp">+ XP</button>
       <button class="btn" data-action="story">História XP</button>
+    </div>
+    <div class="row">
+      <input class="field" id="xp-target" type="number" min="1" max="50000" inputmode="numeric" placeholder="XP alvo">
+      <button class="btn" data-action="xp-target">+ XP alvo</button>
+    </div>
+  </div>
+  <div class="section">
+    <span class="label">Conta</span>
+    <div class="row">
+      <input class="field field-sm" id="streak-days" type="number" min="1" max="365" inputmode="numeric" value="1" placeholder="dias">
+      <button class="btn" data-action="streak">+ Streak</button>
+    </div>
+    <div class="row">
+      <input class="field field-sm" id="freeze-count" type="number" min="1" max="50" inputmode="numeric" value="1" placeholder="qtd">
+      <button class="btn" data-action="freeze">+ Freeze</button>
+    </div>
+    <div class="row">
+      <button class="btn" data-action="gems">Reclamar gemas</button>
+    </div>
+    <div class="row">
+      <button class="btn" data-action="achievements-claim">Reivindicar conquistas</button>
+    </div>
+    <div class="row">
+      <button class="btn" data-action="achievements-max">Maximizar conquistas</button>
+    </div>
+    <div class="row">
+      <input class="field field-xs" id="badge-month" type="number" min="1" max="12" inputmode="numeric" placeholder="mês">
+      <input class="field field-xs" id="badge-year" type="number" min="2021" max="2100" inputmode="numeric" placeholder="ano">
+      <button class="btn" data-action="badge">Badge</button>
     </div>
   </div>
   <div class="stats">
@@ -182,20 +229,104 @@ export function mountUi() {
 
   autoBtn.addEventListener('click', () => setSetting('autoPlay', !state.settings.autoPlay));
 
+  const input = (id) => {
+    const el = root.getElementById(id);
+    return el && 'value' in el ? el.value : '';
+  };
+
   for (const action of root.querySelectorAll('[data-action]')) {
     action.addEventListener(
       'click',
-      runButton(action, `farm ${action.dataset.action}`, async () => {
-        if (action.dataset.action === 'xp') {
+      runButton(action, action.textContent.trim() || action.dataset.action, async () => {
+        const kind = action.dataset.action;
+        if (kind === 'xp') {
           const result = await farmXp(1);
           bumpStats({ xp: result.xp });
           log(`farm xp: +${result.xp} xp (${result.runs.length} lição)`);
           setStatus(`+${result.xp} xp`);
-        } else {
+          return;
+        }
+        if (kind === 'story') {
           const result = await farmStory();
           bumpStats({ xp: result.awardedXp });
           log(`farm história: +${result.awardedXp} xp`);
           setStatus(`+${result.awardedXp} xp (história)`);
+          return;
+        }
+        if (kind === 'xp-target') {
+          const raw = input('xp-target');
+          if (raw === '' || raw === null) throw new Error('digite o XP alvo');
+          const target = Number(raw);
+          const result = await farmXpTarget(target, {
+            onProgress: ({ xp, target: t, lessons }) => setStatus(`+${xp}/${t} xp (${lessons} lições)…`),
+          });
+          bumpStats({ xp: result.xp });
+          log(`xp alvo: +${result.xp}/${result.target} xp (${result.lessons} lições)${result.reached ? '' : ' [limite]'}`);
+          setStatus(`+${result.xp}/${result.target} xp`);
+          return;
+        }
+        if (kind === 'streak') {
+          const days = Number(input('streak-days') || 1);
+          const result = await farmStreakDays(days, {
+            onProgress: ({ completed, total, day }) => setStatus(`streak ${completed}/${total} (${day})…`),
+          });
+          bumpStats({ xp: result.xp });
+          const before = result.streak_before ?? '?';
+          const after = result.streak_after ?? '?';
+          log(`streak: +${result.completed} dia(s), ${before} -> ${after}, +${result.xp} xp`);
+          setStatus(`streak ${before} -> ${after}`);
+          return;
+        }
+        if (kind === 'freeze') {
+          const count = Number(input('freeze-count') || 1);
+          const result = await addStreakFreeze(count, {
+            onProgress: ({ completed, total }) => setStatus(`freeze ${completed}/${total}…`),
+          });
+          log(`freeze: +${result.added} streak_freeze`);
+          setStatus(`+${result.added} freeze`);
+          return;
+        }
+        if (kind === 'gems') {
+          const result = await claimGems({
+            onProgress: ({ claimed, total }) => setStatus(`gemas ${claimed}/${total}…`),
+          });
+          log(`gemas: +${result.total_claimed} (${result.claimed}/${result.pending} rewards, falhas ${result.failed})`);
+          setStatus(`+${result.total_claimed} gemas`);
+          return;
+        }
+        if (kind === 'achievements-claim') {
+          const result = await claimAchievements({
+            onProgress: ({ claimed, name, tier }) => setStatus(`conquista ${name} t${tier} (${claimed})…`),
+          });
+          log(`conquistas: ${result.claimed.length} reivindicada(s), ${result.maxed}/${result.total} no máximo, falhas ${result.failed.length}`);
+          setStatus(`${result.maxed}/${result.total} conquistas no máximo`);
+          return;
+        }
+        if (kind === 'achievements-max') {
+          const result = await maximizeAchievements({
+            onProgress: (p) => {
+              if (p.phase === 'claim') setStatus(`claim ${p.name} t${p.tier} (${p.claimed})…`);
+              else if (p.phase === 'streak') setStatus(`max: +${p.days} dia(s) streak…`);
+              else if (p.phase === 'streak_day') setStatus(`max: streak ${p.completed}/${p.total} (${p.day})…`);
+              else if (p.phase === 'xp') setStatus(`max: farm ${p.targetXp}xp (${p.pending} pendentes)…`);
+              else if (p.phase === 'xp_progress') setStatus(`max: +${p.xp}/${p.target} xp…`);
+            },
+          });
+          if (result.total_xp) bumpStats({ xp: result.total_xp });
+          log(`max conquistas: ${result.maxed_count}/${result.total} no máximo, +${result.claimed.length} claim(s), +${result.lessons} lições, +${result.streak_days_added} dia(s) streak, +${result.total_xp} xp`);
+          setStatus(result.maxed ? `todas no máximo (${result.total})` : `${result.maxed_count}/${result.total} no máximo`);
+          return;
+        }
+        if (kind === 'badge') {
+          const month = input('badge-month');
+          const year = input('badge-year');
+          const result = await claimMonthlyBadge({
+            month: month === '' ? undefined : Number(month),
+            year: year === '' ? undefined : Number(year),
+          });
+          log(`badge ${result.year}-${String(result.month).padStart(2, '0')}: ${result.granted ? 'concedido' : 'enviado'} (${result.title || result.goal_id})`);
+          setStatus(`badge ${String(result.month).padStart(2, '0')}/${result.year}`);
+          return;
         }
       }),
     );

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         DuoPRO Open
 // @namespace    https://econal.dev/duopro
-// @version      0.5.0
+// @version      0.6.0
 // @description  Open Duolingo companion: solver, local Super unlock, lesson tools and XP bridge.
 // @author       kartell58
 // @license      MIT
@@ -10,6 +10,11 @@
 // @run-at       document-start
 // @grant        unsafeWindow
 // @grant        GM_info
+// @grant        GM_xmlhttpRequest
+// @connect      goals-api.duolingo.com
+// @connect      duolingo-achievements-prod.duolingo.com
+// @connect      www.duolingo.com
+// @connect      stories.duolingo.com
 // @noframes
 // ==/UserScript==
 
@@ -177,7 +182,7 @@ function writeJson(key, value) {
 }
 
 const state = {
-  version: '0.5.0',
+  version: '0.6.0',
   settings: mergeSettings(DEFAULT_SETTINGS, readJson(SETTINGS_KEY, {})),
   stats: { solved: 0, xp: 0, ...readJson(STATS_KEY, {}) },
   status: 'aguardando desafio…',
@@ -508,7 +513,9 @@ function cookie(name) {
 }
 
 function jwtToken() {
-  return cookie('jwt_token');
+  const token = cookie('jwt_token');
+  if (!token) throw new Error('cookie jwt_token não encontrado — faça login no Duolingo');
+  return token;
 }
 
 function subjectFromToken(token) {
@@ -530,57 +537,63 @@ async function readJson(response, what) {
     /* keep null */
   }
   if (!response.ok) {
-    const detail = data?.message || data?.error || data?.detail || text.slice(0, 120) || response.status;
+    const detail = data?.message || data?.error || data?.detail || (text || '').slice(0, 160) || response.status;
     throw new Error(`${what}: ${detail}`);
   }
   return data;
 }
 
-async function farmXp(lessons = 1) {
-  const token = jwtToken();
-  if (!token) throw new Error('cookie jwt_token não encontrado — faça login no Duolingo');
-
-  const sub = subjectFromToken(token);
-  const user = await readJson(
-    await fetch(`/2017-06-30/users/${sub}?fields=fromLanguage,learningLanguage`, {
+async function getUser(sub, fields = 'fromLanguage,learningLanguage,streak,streakData,gems,totalXp,hasPlus') {
+  return readJson(
+    await fetch(`/2017-06-30/users/${encodeURIComponent(sub)}?fields=${encodeURIComponent(fields)}`, {
       headers: { accept: 'application/json' },
     }),
     'perfil',
   );
+}
+
+async function createAndCompleteSession(token, user, { startTime, endTime } = {}) {
+  const created = await readJson(
+    await fetch('/2017-06-30/sessions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify(
+        buildSessionRequest({
+          fromLanguage: user.fromLanguage,
+          learningLanguage: user.learningLanguage,
+        }),
+      ),
+    }),
+    'criar sessão',
+  );
+
+  const sessionId = created?.id;
+  if (!sessionId) throw new Error('criar sessão: resposta sem id');
+
+  const completed = await readJson(
+    await fetch(`/2017-06-30/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify(buildSessionCompletion(created, startTime && endTime ? { startTime, endTime } : {})),
+    }),
+    'concluir sessão',
+  );
+
+  return { sessionId, xpGain: Number(completed?.xpGain) || 0 };
+}
+
+async function farmXp(lessons = 1) {
+  const token = jwtToken();
+  const sub = subjectFromToken(token);
+  const user = await getUser(sub, 'fromLanguage,learningLanguage');
 
   let xp = 0;
   const runs = [];
 
   for (let index = 0; index < lessons; index += 1) {
-    const created = await readJson(
-      await fetch('/2017-06-30/sessions', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json' },
-        body: JSON.stringify(
-          buildSessionRequest({
-            fromLanguage: user.fromLanguage,
-            learningLanguage: user.learningLanguage,
-          }),
-        ),
-      }),
-      'criar sessão',
-    );
-
-    const sessionId = created?.id;
-    if (!sessionId) throw new Error('criar sessão: resposta sem id');
-
-    const completed = await readJson(
-      await fetch(`/2017-06-30/sessions/${encodeURIComponent(sessionId)}`, {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json', accept: 'application/json' },
-        body: JSON.stringify(buildSessionCompletion(created)),
-      }),
-      'concluir sessão',
-    );
-
-    const gain = Number(completed?.xpGain) || 0;
-    xp += gain;
-    runs.push({ sessionId, xpGain: gain });
+    const run = await createAndCompleteSession(token, user);
+    xp += run.xpGain;
+    runs.push(run);
   }
 
   return { xp, runs, sub };
@@ -592,7 +605,6 @@ async function farmStory({
   learningLanguage = 'en',
 } = {}) {
   const token = jwtToken();
-  if (!token) throw new Error('cookie jwt_token não encontrado — faça login no Duolingo');
 
   const { path, body } = buildStoryCompletion({ slug, fromLanguage, learningLanguage });
 
@@ -609,6 +621,730 @@ async function farmStory({
 
   const data = await readJson(response, 'história xp');
   return { awardedXp: Number(data?.awardedXp) || 0, slug };
+}
+
+/**
+ * Small JSON request helper for userscript actions.
+ *
+ * Same-origin Duolingo endpoints work with normal fetch(). Cross-origin
+ * endpoints (goals-api, achievements-api) need GM_xmlhttpRequest because the
+ * page's CORS policy blocks them; the header grants it.
+ */
+
+function gmRequest(url, { method = 'GET', headers = {}, body } = {}) {
+  return new Promise((resolve, reject) => {
+    if (typeof GM_xmlhttpRequest !== 'function') {
+      reject(new Error('GM_xmlhttpRequest indisponível (atualize o userscript/header)'));
+      return;
+    }
+    GM_xmlhttpRequest({
+      method,
+      url,
+      headers,
+      data: body,
+      timeout: 30000,
+      onload: (response) => {
+        const text = response.responseText || '';
+        let json = null;
+        try {
+          json = text ? JSON.parse(text) : null;
+        } catch {
+          json = null;
+        }
+        resolve({ status: response.status, ok: response.status >= 200 && response.status < 300, json, text });
+      },
+      onerror: () => reject(new Error(`erro de rede: ${method} ${url}`)),
+      ontimeout: () => reject(new Error(`timeout: ${method} ${url}`)),
+    });
+  });
+}
+
+async function requestJson(url, { method = 'GET', jwt, body, headers = {}, preferGm = false } = {}) {
+  const finalHeaders = {
+    accept: 'application/json',
+    ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+    ...(jwt ? { authorization: `Bearer ${jwt}` } : {}),
+    ...headers,
+  };
+  const payload = body !== undefined ? JSON.stringify(body) : undefined;
+
+  if (preferGm && typeof GM_xmlhttpRequest === 'function') {
+    return gmRequest(url, { method, headers: finalHeaders, body: payload });
+  }
+
+  const response = await fetch(url, {
+    method,
+    headers: finalHeaders,
+    body: payload,
+    credentials: 'include',
+  });
+  const text = await response.text();
+  let json = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    json = null;
+  }
+  return { status: response.status, ok: response.ok, json, text };
+}
+
+function unwrap(result, what) {
+  if (result.ok) return result.json;
+  const detail = result.json?.message || result.json?.error || result.json?.detail || (result.text || '').slice(0, 160) || result.status;
+  throw new Error(`${what}: ${detail}`);
+}
+
+/**
+ * Date arithmetic for the streak farm.
+ *
+ * Days are handled as `YYYY-MM-DD` strings at noon UTC: for any timezone
+ * between UTC-11 and UTC+11 that instant is still the same calendar day, which
+ * keeps the attribution unambiguous.
+ */
+function addDays(dateString, delta) {
+  const date = new Date(`${dateString}T12:00:00.000Z`);
+  if (Number.isNaN(date.getTime())) throw new Error(`invalid date: ${dateString}`);
+  date.setUTCDate(date.getUTCDate() + delta);
+  return date.toISOString().slice(0, 10);
+}
+
+function dateAtNoonUtc(dateString) {
+  const ms = Date.parse(`${dateString}T12:00:00.000Z`);
+  if (Number.isNaN(ms)) throw new Error(`invalid date: ${dateString}`);
+  return Math.floor(ms / 1000);
+}
+
+function todayUtc(now = Date.now()) {
+  return new Date(now).toISOString().slice(0, 10);
+}
+
+/**
+ * Reward-bundle helpers.
+ *
+ * Gem rewards arrive in two shapes inside `rewardBundles`:
+ *   - a direct currency reward:  { currency: 'GEMS', amount: 15 }
+ *   - a tiered chest:            { items: [{ itemType: 'GEM', amount: 5 }] }
+ *
+ * Both are claimed with `PUT /rewards/users/{id}/consume/{rewardId}`.
+ */
+
+function collectGemRewards(bundles) {
+  const collected = [];
+  if (!Array.isArray(bundles)) return collected;
+
+  for (const bundle of bundles) {
+    const rewards = Array.isArray(bundle?.rewards) ? bundle.rewards : [];
+    for (const reward of rewards) {
+      if (!reward || reward.consumed || !reward.id) continue;
+
+      const source = bundle.rewardBundleType || 'unknown';
+
+      if (reward.currency === 'GEMS' && Number(reward.amount) > 0) {
+        collected.push({ id: reward.id, amount: Number(reward.amount), source, kind: 'gems' });
+        continue;
+      }
+
+      const items = Array.isArray(reward.items) ? reward.items : [];
+      for (const item of items) {
+        if (item?.itemType === 'GEM' && Number(item.amount) > 0) {
+          collected.push({ id: reward.id, amount: Number(item.amount), source, kind: 'chest' });
+          break;
+        }
+      }
+    }
+  }
+
+  return collected;
+}
+
+function summarizeGemRewards(bundles) {
+  const rewards = collectGemRewards(bundles);
+  const total = rewards.reduce((sum, reward) => sum + reward.amount, 0);
+  return { count: rewards.length, total, rewards };
+}
+
+/**
+ * goals-api.duolingo.com client.
+ *
+ * The web client uses this backend for quests and monthly badges:
+ *
+ *   GET  /schema?ui_language=en
+ *   GET  /users/{id}/progress?timezone=…&ui_language=…
+ *   GET  /users/{id}/quests
+ *   POST /users/{id}/quests/complete   { goal_id, quest_id, quest_slot, timestamp, timezone }
+ *   POST /users/{id}/progress/batch    { metric_updates, timestamp, timezone }
+ *
+ * The monthly challenge is a goal with a threshold and a badgeId. Posting the
+ * threshold with a timestamp inside a month grants that month's badge, which is
+ * how a past badge can be claimed.
+ */
+
+const GOALS_BASE = 'https://goals-api.duolingo.com';
+
+function createGoalsClient({ config, fetchImpl = globalThis.fetch }) {
+  const { userAgent, timeoutMs } = config.duolingo;
+
+  async function call(path, { method = 'GET', jwt, body } = {}) {
+    const response = await fetchImpl(`${GOALS_BASE}${path}`, {
+      method,
+      headers: {
+        'user-agent': userAgent,
+        accept: 'application/json',
+        ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+        ...(jwt ? { authorization: `Bearer ${jwt}` } : {}),
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+
+    const text = await response.text();
+    let json = null;
+    if (text) {
+      try {
+        json = JSON.parse(text);
+      } catch {
+        json = null;
+      }
+    }
+    return { status: response.status, ok: response.ok, json, text };
+  }
+
+  const usersBase = (sub) => `/users/${encodeURIComponent(sub)}`;
+
+  return {
+    call,
+
+    schema(jwt, { uiLanguage = 'en' } = {}) {
+      return call(`/schema?ui_language=${encodeURIComponent(uiLanguage)}`, { jwt });
+    },
+
+    progress(jwt, sub, { timezone = 'UTC', uiLanguage = 'en' } = {}) {
+      const params = new URLSearchParams({ timezone, ui_language: uiLanguage });
+      return call(`${usersBase(sub)}/progress?${params}`, { jwt });
+    },
+
+    quests(jwt, sub) {
+      return call(`${usersBase(sub)}/quests`, { jwt });
+    },
+
+    submitProgress(jwt, sub, { metricUpdates, timestamp, timezone }) {
+      return call(`${usersBase(sub)}/progress/batch`, {
+        method: 'POST',
+        jwt,
+        body: {
+          metric_updates: metricUpdates,
+          timestamp,
+          timezone,
+        },
+      });
+    },
+
+    completeQuest(jwt, sub, { goalId, questId, questSlot, timestamp, timezone }) {
+      return call(`${usersBase(sub)}/quests/complete`, {
+        method: 'POST',
+        jwt,
+        body: {
+          goal_id: goalId,
+          quest_id: questId,
+          quest_slot: questSlot,
+          timestamp,
+          timezone,
+        },
+      });
+    },
+  };
+}
+
+/**
+ * Finds the monthly goal for a given month in a goals schema.
+ * Goal ids are `YYYY_MM_monthly_goal` (older, XP based) or
+ * `YYYY_MM_monthly_challenge` (newer, quest based).
+ */
+function findMonthlyGoal(schema, { year, month }) {
+  const prefix = `${year}_${String(month).padStart(2, '0')}`;
+  const goals = Array.isArray(schema?.goals) ? schema.goals : [];
+  return goals.find((goal) => String(goal?.goalId).startsWith(prefix) && String(goal?.goalId).includes('monthly')) || null;
+}
+
+function monthlyTimestamp({ year, month, day = 15 }) {
+  const mm = String(month).padStart(2, '0');
+  const dd = String(day).padStart(2, '0');
+  return `${year}-${mm}-${dd}T12:00:00.000Z`;
+}
+
+/**
+ * duolingo-achievements-prod.duolingo.com client.
+ *
+ * The web client:
+ *   GET  /users/{id}/achievements?fromLanguage=…&learningLanguage=…&hasPlus=…&…
+ *   POST /users/{id}/{name}/{tier}/claim
+ *
+ * Tiers are validated server-side (`NOT_CLAIMABLE` when the tier was not
+ * earned), so this can only claim what the account already unlocked.
+ */
+
+const ACHIEVEMENTS_BASE = 'https://duolingo-achievements-prod.duolingo.com';
+
+function createAchievementsClient({ config, fetchImpl = globalThis.fetch }) {
+  const { userAgent, timeoutMs } = config.duolingo;
+
+  async function call(path, { method = 'GET', jwt, query, body } = {}) {
+    const url = new URL(`${ACHIEVEMENTS_BASE}${path}`);
+    for (const [key, value] of Object.entries(query || {})) {
+      if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
+    }
+
+    const response = await fetchImpl(url, {
+      method,
+      headers: {
+        'user-agent': userAgent,
+        accept: 'application/json',
+        ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+        ...(jwt ? { authorization: `Bearer ${jwt}` } : {}),
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+
+    const text = await response.text();
+    let json = null;
+    if (text) {
+      try {
+        json = JSON.parse(text);
+      } catch {
+        json = null;
+      }
+    }
+    return { status: response.status, ok: response.ok, json, text };
+  }
+
+  return {
+    call,
+
+    list(jwt, sub, {
+      fromLanguage,
+      learningLanguage,
+      hasPlus = false,
+      isAgeRestricted = false,
+      isProfilePublic = true,
+      isSchools = false,
+    } = {}) {
+      return call(`/users/${encodeURIComponent(sub)}/achievements`, {
+        jwt,
+        query: {
+          fromLanguage,
+          learningLanguage,
+          hasPlus: hasPlus ? 1 : 0,
+          isAgeRestricted: isAgeRestricted ? 1 : 0,
+          isProfilePublic: isProfilePublic ? 1 : 0,
+          isSchools: isSchools ? 1 : 0,
+        },
+      });
+    },
+
+    claim(jwt, sub, { name, tier }) {
+      if (!name || !Number.isInteger(tier)) throw new Error('name and tier are required');
+      return call(
+        `/users/${encodeURIComponent(sub)}/${encodeURIComponent(name)}/${tier}/claim`,
+        { method: 'POST', jwt, body: {} },
+      );
+    },
+  };
+}
+
+/**
+ * Normalizes the achievements payload into one row per achievement with the
+ * progress towards the next tier. `tierCounts` holds the count needed for each
+ * tier, so `maxTier` is its length.
+ */
+function summarizeAchievements(list) {
+  if (!Array.isArray(list)) return [];
+
+  return list
+    .filter((entry) => entry && typeof entry.name === 'string')
+    .map((entry) => {
+      const tierCounts = Array.isArray(entry.tierCounts) ? entry.tierCounts : [];
+      const tier = Number.isInteger(entry.tier) ? entry.tier : 0;
+      const count = Number(entry.count) || 0;
+      const maxTier = tierCounts.length;
+      const nextAt = tier < maxTier ? tierCounts[tier] : null;
+
+      return {
+        name: entry.name,
+        tier,
+        maxTier,
+        count,
+        nextAt,
+        maxed: maxTier > 0 && tier >= maxTier,
+        claimable: Boolean(entry.shouldShowUnlock) && tier > 0,
+      };
+    });
+}
+
+function claimableAchievements(list) {
+  return (Array.isArray(list) ? list : []).filter(
+    (entry) => entry && entry.name && Number.isInteger(entry.tier) && entry.tier > 0 && entry.shouldShowUnlock,
+  );
+}
+
+const ACCOUNT_GOALS_BASE = 'https://goals-api.duolingo.com';
+const ACCOUNT_ACHIEVEMENTS_BASE = 'https://duolingo-achievements-prod.duolingo.com';
+
+function parsePositiveInt(value, { min = 1, max = Number.MAX_SAFE_INTEGER, name = 'valor' } = {}) {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < min || n > max) {
+    throw new Error(`${name} deve ser um inteiro entre ${min} e ${max}`);
+  }
+  return n;
+}
+
+async function farmXpTarget(targetXp, { onProgress } = {}) {
+  const target = parsePositiveInt(targetXp, { min: 1, max: 50000, name: 'XP alvo' });
+  const token = jwtToken();
+  const sub = subjectFromToken(token);
+  const user = await getUser(sub, 'fromLanguage,learningLanguage');
+
+  let xp = 0;
+  let lessons = 0;
+  const maxLessons = 500;
+
+  while (xp < target && lessons < maxLessons) {
+    const run = await createAndCompleteSession(token, user);
+    xp += run.xpGain;
+    lessons += 1;
+    onProgress?.({ xp, target, lessons, lastGain: run.xpGain });
+  }
+
+  return { xp, lessons, target, reached: xp >= target, capped: !((xp >= target) || lessons < maxLessons) && xp < target };
+}
+
+async function farmStreakDays(days, { onProgress } = {}) {
+  const count = parsePositiveInt(days, { min: 1, max: 365, name: 'dias' });
+  const token = jwtToken();
+  const sub = subjectFromToken(token);
+  const user = await getUser(sub, 'fromLanguage,learningLanguage,streak,streakData');
+
+  const startDate = user?.streakData?.currentStreak?.startDate || todayUtc();
+  const streakBefore = user?.streak ?? null;
+  let xp = 0;
+  const runs = [];
+
+  for (let index = 1; index <= count; index += 1) {
+    const day = addDays(startDate, -index);
+    const endTime = dateAtNoonUtc(day) + 300;
+    const run = await createAndCompleteSession(token, user, { startTime: endTime - 300, endTime });
+    xp += run.xpGain;
+    runs.push({ day, ...run });
+    onProgress?.({ day, completed: index, total: count, xp });
+  }
+
+  const after = await getUser(sub, 'streak,streakData');
+  return {
+    requested: count,
+    completed: runs.length,
+    xp,
+    streak_before: streakBefore,
+    streak_after: after?.streak ?? null,
+    start_date_before: startDate,
+    start_date_after: after?.streakData?.currentStreak?.startDate ?? null,
+    runs,
+  };
+}
+
+async function addStreakFreeze(count = 1, { onProgress } = {}) {
+  const n = parsePositiveInt(count, { min: 1, max: 50, name: 'quantidade' });
+  const token = jwtToken();
+  const sub = subjectFromToken(token);
+  const user = await getUser(sub, 'fromLanguage,learningLanguage');
+
+  const results = [];
+  for (let i = 0; i < n; i += 1) {
+    const body = buildShopPurchase({
+      itemName: 'streak_freeze',
+      fromLanguage: user.fromLanguage || 'en',
+      learningLanguage: user.learningLanguage || 'en',
+    });
+    const res = await readJson(
+      await fetch(`/2017-06-30/users/${encodeURIComponent(sub)}/shop-items`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify(body),
+      }),
+      'adicionar freeze',
+    );
+    results.push(res);
+    onProgress?.({ completed: i + 1, total: n });
+  }
+
+  return { added: results.length, item: 'streak_freeze' };
+}
+
+async function claimGems({ onProgress } = {}) {
+  const token = jwtToken();
+  const sub = subjectFromToken(token);
+  const user = await getUser(sub, 'fromLanguage,learningLanguage,gems');
+
+  const before = await readJson(
+    await fetch(`/2017-06-30/users/${encodeURIComponent(sub)}?fields=${encodeURIComponent('gems,rewardBundles')}`, {
+      headers: { accept: 'application/json' },
+    }),
+    'recompensas',
+  );
+  const pending = summarizeGemRewards(before?.rewardBundles).rewards;
+  const claimed = [];
+  const failed = [];
+
+  for (const reward of pending.slice(0, 100)) {
+    try {
+      await readJson(
+        await fetch(`/rewards/users/${encodeURIComponent(sub)}/consume/${encodeURIComponent(reward.id)}`, {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({
+            fromLanguage: user.fromLanguage || 'en',
+            learningLanguage: user.learningLanguage || 'en',
+            timezone: 'UTC',
+          }),
+        }),
+        'reclamar gema',
+      );
+      claimed.push(reward);
+      onProgress?.({ claimed: claimed.length, total: pending.length, amount: reward.amount });
+    } catch (error) {
+      failed.push({ id: reward.id, error: error.message });
+    }
+  }
+
+  const after = await readJson(
+    await fetch(`/2017-06-30/users/${encodeURIComponent(sub)}?fields=gems`, {
+      headers: { accept: 'application/json' },
+    }),
+    'perfil (gemas)',
+  ).catch(() => null);
+
+  return {
+    gems_before: before?.gems ?? null,
+    gems_after: after?.gems ?? null,
+    total_claimed: claimed.reduce((sum, reward) => sum + reward.amount, 0),
+    claimed: claimed.length,
+    failed: failed.length,
+    pending: pending.length,
+  };
+}
+
+async function goalsCall(token, path, { method = 'GET', body } = {}) {
+  return requestJson(`${ACCOUNT_GOALS_BASE}${path}`, { method, jwt: token, body, preferGm: true });
+}
+
+async function claimMonthlyBadge({ year, month } = {}) {
+  const now = new Date();
+  const y = year === undefined || year === '' ? now.getUTCFullYear() : parsePositiveInt(year, { min: 2021, max: 2100, name: 'ano' });
+  const m = month === undefined || month === '' ? (now.getUTCMonth() + 1) : parsePositiveInt(month, { min: 1, max: 12, name: 'mês' });
+
+  const token = jwtToken();
+  const sub = subjectFromToken(token);
+
+  const schema = unwrap(await goalsCall(token, `/schema?ui_language=${encodeURIComponent('en')}`), 'schema de metas');
+  const goal = findMonthlyGoal(schema, { year: y, month: m });
+  if (!goal) throw new Error(`nenhuma meta mensal para ${y}-${String(m).padStart(2, '0')}`);
+
+  const quantity = (Number(goal.threshold) || 0) + 1;
+  const timestamp = monthlyTimestamp({ year: y, month: m });
+
+  unwrap(
+    await goalsCall(token, `/users/${encodeURIComponent(sub)}/progress/batch`, {
+      method: 'POST',
+      body: {
+        metric_updates: [{ metric: goal.metric || 'QUESTS', quantity }],
+        timestamp,
+        timezone: 'UTC',
+      },
+    }),
+    'enviar progresso mensal',
+  );
+
+  const progress = await goalsCall(token, `/users/${encodeURIComponent(sub)}/progress?timezone=UTC&ui_language=en`);
+  const data = progress.ok ? progress.json : null;
+  const badge = (data?.badges?.details || []).find((entry) => entry?.badgeId === goal.badgeId) || null;
+
+  return {
+    year: y,
+    month: m,
+    goal_id: goal.goalId,
+    badge_id: goal.badgeId,
+    title: goal.title?.uiString || null,
+    granted: Boolean(badge),
+    badge,
+  };
+}
+
+async function achievementsListWithQuery(token, sub, user) {
+  const url = new URL(`${ACCOUNT_ACHIEVEMENTS_BASE}/users/${encodeURIComponent(sub)}/achievements`);
+  url.searchParams.set('fromLanguage', user.fromLanguage || 'en');
+  url.searchParams.set('learningLanguage', user.learningLanguage || 'en');
+  url.searchParams.set('hasPlus', user.hasPlus ? '1' : '0');
+  url.searchParams.set('isAgeRestricted', '0');
+  url.searchParams.set('isProfilePublic', '1');
+  url.searchParams.set('isSchools', '0');
+  return unwrap(await requestJson(url.toString(), { jwt: token, preferGm: true }), 'listar conquistas');
+}
+
+async function claimOneAchievement(token, sub, achievement) {
+  return requestJson(
+    `${ACCOUNT_ACHIEVEMENTS_BASE}/users/${encodeURIComponent(sub)}/${encodeURIComponent(achievement.name)}/${achievement.tier}/claim`,
+    { method: 'POST', jwt: token, body: {}, preferGm: true },
+  );
+}
+
+async function claimAchievements({ onProgress } = {}) {
+  const token = jwtToken();
+  const sub = subjectFromToken(token);
+  const user = await getUser(sub, 'fromLanguage,learningLanguage,hasPlus');
+
+  const claimed = [];
+  const failed = [];
+  const done = new Set();
+  let latest = [];
+
+  for (let round = 0; round < 10; round += 1) {
+    const data = await achievementsListWithQuery(token, sub, user);
+    latest = Array.isArray(data?.achievements) ? data.achievements : [];
+    const batch = claimableAchievements(latest).filter((entry) => !done.has(`${entry.name}:${entry.tier}`));
+    if (batch.length === 0) break;
+
+    for (const achievement of batch) {
+      const key = `${achievement.name}:${achievement.tier}`;
+      done.add(key);
+      const result = await claimOneAchievement(token, sub, achievement);
+      if (result.ok) {
+        claimed.push({ name: achievement.name, tier: achievement.tier });
+        onProgress?.({ claimed: claimed.length, name: achievement.name, tier: achievement.tier });
+      } else {
+        failed.push({ name: achievement.name, tier: achievement.tier, status: result.status });
+      }
+    }
+  }
+
+  const summary = summarizeAchievements(latest);
+  return {
+    claimed,
+    failed,
+    maxed: summary.filter((entry) => entry.maxed).length,
+    total: summary.length,
+    achievements: summary,
+  };
+}
+
+function achievementGap(entry) {
+  if (!entry || entry.maxed || !Number.isFinite(entry.nextAt)) return 0;
+  return Math.max(0, Number(entry.nextAt) - Number(entry.count || 0));
+}
+
+async function maximizeAchievements({ onProgress } = {}) {
+  const token = jwtToken();
+  const sub = subjectFromToken(token);
+  const user = await getUser(sub, 'fromLanguage,learningLanguage,hasPlus,streak,streakData');
+
+  let totalXp = 0;
+  let totalLessons = 0;
+  let totalStreakDays = 0;
+  const claimed = [];
+  const failed = [];
+  const done = new Set();
+  let latest = [];
+  let stalledRounds = 0;
+
+  const maxRounds = 12;
+  const maxTotalLessons = 400;
+  const maxTotalStreakDays = 400;
+
+  for (let round = 0; round < maxRounds; round += 1) {
+    const data = await achievementsListWithQuery(token, sub, user);
+    latest = Array.isArray(data?.achievements) ? data.achievements : [];
+    let batch = claimableAchievements(latest).filter((entry) => !done.has(`${entry.name}:${entry.tier}`));
+
+    while (batch.length > 0) {
+      for (const achievement of batch) {
+        const key = `${achievement.name}:${achievement.tier}`;
+        done.add(key);
+        const result = await claimOneAchievement(token, sub, achievement);
+        if (result.ok) {
+          claimed.push({ name: achievement.name, tier: achievement.tier });
+          onProgress?.({ phase: 'claim', name: achievement.name, tier: achievement.tier, claimed: claimed.length });
+        } else {
+          failed.push({ name: achievement.name, tier: achievement.tier, status: result.status });
+        }
+      }
+      const refreshed = await achievementsListWithQuery(token, sub, user);
+      latest = Array.isArray(refreshed?.achievements) ? refreshed.achievements : [];
+      batch = claimableAchievements(latest).filter((entry) => !done.has(`${entry.name}:${entry.tier}`));
+    }
+
+    const summary = summarizeAchievements(latest);
+    const pending = summary.filter((entry) => !entry.maxed);
+    if (pending.length === 0) {
+      return { ok: true, maxed: true, claimed, failed, total_xp: totalXp, lessons: totalLessons, streak_days_added: totalStreakDays, maxed_count: summary.length, total: summary.length, achievements: summary };
+    }
+
+    let progressed = false;
+    const wildfire = pending.find((entry) => entry.name === 'wildfire');
+    if (wildfire) {
+      const gap = achievementGap(wildfire);
+      const days = Math.min(gap, 30, maxTotalStreakDays - totalStreakDays);
+      if (days > 0) {
+        onProgress?.({ phase: 'streak', days, target: wildfire.nextAt, current: wildfire.count });
+        const streakResult = await farmStreakDays(days, { onProgress: (p) => onProgress?.({ phase: 'streak_day', ...p }) });
+        totalStreakDays += streakResult.completed;
+        totalXp += streakResult.xp;
+        totalLessons += streakResult.completed;
+        progressed = progressed || streakResult.completed > 0;
+      }
+    }
+
+    if (totalLessons < maxTotalLessons) {
+      const xpTargets = pending.filter((entry) => entry.name !== 'wildfire').map((entry) => achievementGap(entry)).filter((gap) => gap > 0);
+      const smallestGap = xpTargets.length ? Math.min(...xpTargets) : 150;
+      const targetXp = Math.min(300, Math.max(30, smallestGap), (maxTotalLessons - totalLessons) * 20);
+      if (targetXp > 0) {
+        onProgress?.({ phase: 'xp', targetXp, pending: pending.length });
+        const run = await farmXpTarget(targetXp, { onProgress: (p) => onProgress?.({ phase: 'xp_progress', ...p }) });
+        totalXp += run.xp;
+        totalLessons += run.lessons;
+        progressed = progressed || run.lessons > 0;
+      }
+    }
+
+    if (!progressed) {
+      stalledRounds += 1;
+      if (stalledRounds >= 2) break;
+    } else {
+      stalledRounds = 0;
+    }
+  }
+
+  const finalData = await achievementsListWithQuery(token, sub, user).catch(() => null);
+  const finalList = Array.isArray(finalData?.achievements) ? finalData.achievements : latest;
+  for (const achievement of claimableAchievements(finalList).filter((entry) => !done.has(`${entry.name}:${entry.tier}`))) {
+    const key = `${achievement.name}:${achievement.tier}`;
+    done.add(key);
+    const result = await claimOneAchievement(token, sub, achievement);
+    if (result.ok) claimed.push({ name: achievement.name, tier: achievement.tier });
+    else failed.push({ name: achievement.name, tier: achievement.tier, status: result.status });
+  }
+  const summary = summarizeAchievements(finalList);
+
+  return {
+    ok: summary.every((entry) => entry.maxed),
+    maxed: summary.every((entry) => entry.maxed),
+    claimed,
+    failed,
+    total_xp: totalXp,
+    lessons: totalLessons,
+    streak_days_added: totalStreakDays,
+    maxed_count: summary.filter((entry) => entry.maxed).length,
+    total: summary.length,
+    achievements: summary,
+  };
 }
 
 /**
@@ -1339,6 +2075,15 @@ header { display: flex; align-items: center; justify-content: space-between; gap
   font-size: 11px; color: #6f8a7b;
 }
 .stats b { color: #b9ffd4; font-variant-numeric: tabular-nums; }
+.field {
+  flex: 1; min-width: 0; padding: 9px 10px; border-radius: 10px;
+  background: #09120d; color: #d7e4dc; border: 1px solid #24382d;
+  font-size: 12px; font-weight: 600;
+}
+.field::placeholder { color: #52685c; }
+.field:focus { outline: none; border-color: #3a5c49; }
+.field-sm { max-width: 84px; }
+.field-xs { max-width: 72px; }
 .log {
   margin-top: 10px; padding: 8px 10px; height: 92px; overflow: auto;
   border-radius: 10px; background: #060d09; border: 1px solid #14231a;
@@ -1362,7 +2107,7 @@ const TEMPLATE = `
   <header>
     <div class="brand">
       <span class="mark">DP</span>
-      <div><strong>DuoPRO Open</strong><small>v0.5.0 · engine local</small></div>
+      <div><strong>DuoPRO Open</strong><small>v0.6.0 · engine local</small></div>
     </div>
     <button id="close" title="fechar">×</button>
   </header>
@@ -1382,6 +2127,35 @@ const TEMPLATE = `
     <div class="row">
       <button class="btn" data-action="xp">+ XP</button>
       <button class="btn" data-action="story">História XP</button>
+    </div>
+    <div class="row">
+      <input class="field" id="xp-target" type="number" min="1" max="50000" inputmode="numeric" placeholder="XP alvo">
+      <button class="btn" data-action="xp-target">+ XP alvo</button>
+    </div>
+  </div>
+  <div class="section">
+    <span class="label">Conta</span>
+    <div class="row">
+      <input class="field field-sm" id="streak-days" type="number" min="1" max="365" inputmode="numeric" value="1" placeholder="dias">
+      <button class="btn" data-action="streak">+ Streak</button>
+    </div>
+    <div class="row">
+      <input class="field field-sm" id="freeze-count" type="number" min="1" max="50" inputmode="numeric" value="1" placeholder="qtd">
+      <button class="btn" data-action="freeze">+ Freeze</button>
+    </div>
+    <div class="row">
+      <button class="btn" data-action="gems">Reclamar gemas</button>
+    </div>
+    <div class="row">
+      <button class="btn" data-action="achievements-claim">Reivindicar conquistas</button>
+    </div>
+    <div class="row">
+      <button class="btn" data-action="achievements-max">Maximizar conquistas</button>
+    </div>
+    <div class="row">
+      <input class="field field-xs" id="badge-month" type="number" min="1" max="12" inputmode="numeric" placeholder="mês">
+      <input class="field field-xs" id="badge-year" type="number" min="2021" max="2100" inputmode="numeric" placeholder="ano">
+      <button class="btn" data-action="badge">Badge</button>
     </div>
   </div>
   <div class="stats">
@@ -1448,20 +2222,104 @@ function mountUi() {
 
   autoBtn.addEventListener('click', () => setSetting('autoPlay', !state.settings.autoPlay));
 
+  const input = (id) => {
+    const el = root.getElementById(id);
+    return el && 'value' in el ? el.value : '';
+  };
+
   for (const action of root.querySelectorAll('[data-action]')) {
     action.addEventListener(
       'click',
-      runButton(action, `farm ${action.dataset.action}`, async () => {
-        if (action.dataset.action === 'xp') {
+      runButton(action, action.textContent.trim() || action.dataset.action, async () => {
+        const kind = action.dataset.action;
+        if (kind === 'xp') {
           const result = await farmXp(1);
           bumpStats({ xp: result.xp });
           log(`farm xp: +${result.xp} xp (${result.runs.length} lição)`);
           setStatus(`+${result.xp} xp`);
-        } else {
+          return;
+        }
+        if (kind === 'story') {
           const result = await farmStory();
           bumpStats({ xp: result.awardedXp });
           log(`farm história: +${result.awardedXp} xp`);
           setStatus(`+${result.awardedXp} xp (história)`);
+          return;
+        }
+        if (kind === 'xp-target') {
+          const raw = input('xp-target');
+          if (raw === '' || raw === null) throw new Error('digite o XP alvo');
+          const target = Number(raw);
+          const result = await farmXpTarget(target, {
+            onProgress: ({ xp, target: t, lessons }) => setStatus(`+${xp}/${t} xp (${lessons} lições)…`),
+          });
+          bumpStats({ xp: result.xp });
+          log(`xp alvo: +${result.xp}/${result.target} xp (${result.lessons} lições)${result.reached ? '' : ' [limite]'}`);
+          setStatus(`+${result.xp}/${result.target} xp`);
+          return;
+        }
+        if (kind === 'streak') {
+          const days = Number(input('streak-days') || 1);
+          const result = await farmStreakDays(days, {
+            onProgress: ({ completed, total, day }) => setStatus(`streak ${completed}/${total} (${day})…`),
+          });
+          bumpStats({ xp: result.xp });
+          const before = result.streak_before ?? '?';
+          const after = result.streak_after ?? '?';
+          log(`streak: +${result.completed} dia(s), ${before} -> ${after}, +${result.xp} xp`);
+          setStatus(`streak ${before} -> ${after}`);
+          return;
+        }
+        if (kind === 'freeze') {
+          const count = Number(input('freeze-count') || 1);
+          const result = await addStreakFreeze(count, {
+            onProgress: ({ completed, total }) => setStatus(`freeze ${completed}/${total}…`),
+          });
+          log(`freeze: +${result.added} streak_freeze`);
+          setStatus(`+${result.added} freeze`);
+          return;
+        }
+        if (kind === 'gems') {
+          const result = await claimGems({
+            onProgress: ({ claimed, total }) => setStatus(`gemas ${claimed}/${total}…`),
+          });
+          log(`gemas: +${result.total_claimed} (${result.claimed}/${result.pending} rewards, falhas ${result.failed})`);
+          setStatus(`+${result.total_claimed} gemas`);
+          return;
+        }
+        if (kind === 'achievements-claim') {
+          const result = await claimAchievements({
+            onProgress: ({ claimed, name, tier }) => setStatus(`conquista ${name} t${tier} (${claimed})…`),
+          });
+          log(`conquistas: ${result.claimed.length} reivindicada(s), ${result.maxed}/${result.total} no máximo, falhas ${result.failed.length}`);
+          setStatus(`${result.maxed}/${result.total} conquistas no máximo`);
+          return;
+        }
+        if (kind === 'achievements-max') {
+          const result = await maximizeAchievements({
+            onProgress: (p) => {
+              if (p.phase === 'claim') setStatus(`claim ${p.name} t${p.tier} (${p.claimed})…`);
+              else if (p.phase === 'streak') setStatus(`max: +${p.days} dia(s) streak…`);
+              else if (p.phase === 'streak_day') setStatus(`max: streak ${p.completed}/${p.total} (${p.day})…`);
+              else if (p.phase === 'xp') setStatus(`max: farm ${p.targetXp}xp (${p.pending} pendentes)…`);
+              else if (p.phase === 'xp_progress') setStatus(`max: +${p.xp}/${p.target} xp…`);
+            },
+          });
+          if (result.total_xp) bumpStats({ xp: result.total_xp });
+          log(`max conquistas: ${result.maxed_count}/${result.total} no máximo, +${result.claimed.length} claim(s), +${result.lessons} lições, +${result.streak_days_added} dia(s) streak, +${result.total_xp} xp`);
+          setStatus(result.maxed ? `todas no máximo (${result.total})` : `${result.maxed_count}/${result.total} no máximo`);
+          return;
+        }
+        if (kind === 'badge') {
+          const month = input('badge-month');
+          const year = input('badge-year');
+          const result = await claimMonthlyBadge({
+            month: month === '' ? undefined : Number(month),
+            year: year === '' ? undefined : Number(year),
+          });
+          log(`badge ${result.year}-${String(result.month).padStart(2, '0')}: ${result.granted ? 'concedido' : 'enviado'} (${result.title || result.goal_id})`);
+          setStatus(`badge ${String(result.month).padStart(2, '0')}/${result.year}`);
+          return;
         }
       }),
     );
