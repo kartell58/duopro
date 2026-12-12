@@ -82,7 +82,7 @@ const ASSIST_CHARACTER = Object.freeze({
 function buildAssistChallenge({
   fromLanguage = 'en',
   learningLanguage = 'en',
-  prompt = 'Sessão encurtada pelo DuoPRO Open.',
+  prompt = 'Lição encurtada pelo DuoPRO Open.',
   answer = 'https://github.com/kartell58/duopro',
 } = {}) {
   return {
@@ -2678,7 +2678,7 @@ function mountUi() {
     const next = !state.settings[key];
     setSetting(key, next);
     if (key === 'lessonShortener') {
-      setStatus(next ? 'encurtador de lição ativo na próxima sessão' : 'encurtador de lição desativado');
+      setStatus(next ? 'encurtador de lição ativo na próxima lição' : 'encurtador de lição desativado');
     } else if (key === 'storyShortener') {
       setStatus(next ? 'encurtador de história ativo na próxima história' : 'encurtador de história desativado');
     }

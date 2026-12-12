@@ -90,7 +90,7 @@ Intercepta `fetch` e `XMLHttpRequest` do `pageWindow`.
 - Clona sessão.
 - Substitui `challenges` por 1 (ou 2 se `type` começa com `LEGENDARY`) assist.
 - Zera `adaptiveChallenges` e `adaptiveInterleavedChallenges`.
-- Assist default: VIKRAM, prompt "Sessão encurtada pelo DuoPRO Open.", answer "https://github.com/kartell58/duopro", `type:'assist'`, `correctIndex:0`.
+- Assist default: VIKRAM, prompt "Lição encurtada pelo DuoPRO Open.", answer "https://github.com/kartell58/duopro", `type:'assist'`, `correctIndex:0`.
 
 ### `shortenStory(story)`
 - Mantém apenas `elements` cujo `type === 'HEADER'`.

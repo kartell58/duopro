@@ -682,7 +682,7 @@ export function mountUi() {
     const next = !state.settings[key];
     setSetting(key, next);
     if (key === 'lessonShortener') {
-      setStatus(next ? 'encurtador de lição ativo na próxima sessão' : 'encurtador de lição desativado');
+      setStatus(next ? 'encurtador de lição ativo na próxima lição' : 'encurtador de lição desativado');
     } else if (key === 'storyShortener') {
       setStatus(next ? 'encurtador de história ativo na próxima história' : 'encurtador de história desativado');
     }

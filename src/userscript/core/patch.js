@@ -56,7 +56,7 @@ const ASSIST_CHARACTER = Object.freeze({
 export function buildAssistChallenge({
   fromLanguage = 'en',
   learningLanguage = 'en',
-  prompt = 'Sessão encurtada pelo DuoPRO Open.',
+  prompt = 'Lição encurtada pelo DuoPRO Open.',
   answer = 'https://github.com/kartell58/duopro',
 } = {}) {
   return {
