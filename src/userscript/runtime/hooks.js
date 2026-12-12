@@ -7,7 +7,7 @@ const PageRequest = pageWindow.Request || Request;
 
 const USER_RE = /https?:\/\/(?:[a-z0-9-]+\.)?duolingo\.[a-z]{2,6}(?:\.[a-z]{2})?\/\d{4}-\d{2}-\d{2}\/users\//i;
 const STORY_RE = /https?:\/\/stories\.duolingo\.com\/api2\/stories\//i;
-const SESSION_RE = /\/2023-05-23\/sessions(?:\?|$)/;
+const SESSION_RE = /\/\d{4}-\d{2}-\d{2}\/sessions(?:[/?#]|$)/;
 
 function pendingPatches(url, method) {
   const kinds = [];

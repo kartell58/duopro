@@ -253,7 +253,7 @@ const PageRequest = pageWindow.Request || Request;
 
 const USER_RE = /https?:\/\/(?:[a-z0-9-]+\.)?duolingo\.[a-z]{2,6}(?:\.[a-z]{2})?\/\d{4}-\d{2}-\d{2}\/users\//i;
 const STORY_RE = /https?:\/\/stories\.duolingo\.com\/api2\/stories\//i;
-const SESSION_RE = /\/2023-05-23\/sessions(?:\?|$)/;
+const SESSION_RE = /\/\d{4}-\d{2}-\d{2}\/sessions(?:[/?#]|$)/;
 
 function pendingPatches(url, method) {
   const kinds = [];
@@ -2784,6 +2784,32 @@ function startTick() {
   tickTimer = setInterval(tick, 500);
 }
 
+const LESSON_PATH_RE = /\/(lesson|practice|quest|mistakes-review)\b/;
+const STORY_PATH_RE = /\/(stories?|story)\b/;
+let lastSeenPath = location.pathname + location.search;
+
+function forceShortenerReloadIfNeeded() {
+  const path = location.pathname + location.search;
+  if (path === lastSeenPath) return;
+  lastSeenPath = path;
+
+  let kind = null;
+  if (state.settings.lessonShortener && LESSON_PATH_RE.test(location.pathname)) kind = 'lesson';
+  else if (state.settings.storyShortener && STORY_PATH_RE.test(location.pathname)) kind = 'story';
+  if (!kind) return;
+
+  const key = `duopro.shortener.reload:${kind}:${path}`;
+  try {
+    if (sessionStorage.getItem(key) === '1') return;
+    sessionStorage.setItem(key, '1');
+  } catch {
+    return;
+  }
+
+  log(`encurtador de ${kind === 'lesson' ? 'sessão' : 'história'}: recarregando para aplicar…`);
+  location.reload();
+}
+
 function watchRemount() {
   if (remountObserver || !document.body) return;
   remountObserver = new MutationObserver(() => {
@@ -2797,8 +2823,10 @@ function boot() {
     setTimeout(boot, 50);
     return;
   }
+  forceShortenerReloadIfNeeded();
   startTick();
   watchRemount();
+  setInterval(forceShortenerReloadIfNeeded, 800);
 }
 
 function scheduleBoot() {
