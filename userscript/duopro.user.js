@@ -1,6 +1,7 @@
 // ==UserScript==
 // @name         DuoPRO Open
-// @namespace    https://econal.dev/duopro
+// @namespace    https://github.com/kartell58/duopro
+// @icon         https://d35aaqx5ub95lt.cloudfront.net/images/goals/2b5a211d830a24fab92e291d50f65d1d.svg
 // @version      0.6.0
 // @description  Open Duolingo companion: solver, local Super unlock, lesson tools and XP bridge.
 // @author       kartell58
@@ -2004,158 +2005,340 @@ function stepDelay() {
   return state.settings.safeMode ? state.settings.solveDelayMs : Math.min(120, state.settings.solveDelayMs);
 }
 
+const LAUNCHER_POS_KEY = 'duopro.launcher.pos.v1';
+const LAUNCHER_SIZE = 52;
+const PANEL_GAP = 10;
+const DRAG_THRESHOLD = 4;
+
 const CSS = `
 :host { all: initial; }
-* { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
-button { font: inherit; cursor: pointer; border: 0; }
+*, *::before, *::after { box-sizing: border-box; }
+* { font-family: "IBM Plex Sans", "Aptos", "Segoe UI", sans-serif; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; border: 0; background: none; padding: 0; margin: 0; -webkit-tap-highlight-color: transparent; }
+input { margin: 0; }
+
 #launcher {
-  position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); z-index: 2147483647;
-  width: 52px; height: 52px; border-radius: 16px;
-  background: linear-gradient(145deg, #10241a, #07130d);
-  color: #8df5b1; border: 1px solid #2c6b45;
-  box-shadow: 0 10px 30px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.08);
-  font-weight: 800; font-size: 15px; letter-spacing: .5px;
-  touch-action: manipulation;
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 2147483647;
+  width: ${LAUNCHER_SIZE}px;
+  height: ${LAUNCHER_SIZE}px;
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  background: #17181b;
+  color: #f2eee8;
+  border: 1px solid #3a3b40;
+  box-shadow: 0 8px 24px rgba(0,0,0,.42), 0 0 0 1px rgba(255,255,255,.03) inset;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  transition: border-color .14s ease, background-color .14s ease, box-shadow .14s ease, transform .14s ease;
 }
-#launcher:hover { border-color: #4ac47c; }
+#launcher:hover {
+  border-color: #c07a46;
+  background: #1d1e22;
+}
+#launcher[data-dragging="true"] {
+  cursor: grabbing;
+  border-color: #d28a52;
+  box-shadow: 0 12px 28px rgba(0,0,0,.5), 0 0 0 1px rgba(210,138,82,.18) inset;
+  transition: none;
+}
+#launcher:focus-visible, .btn:focus-visible, .switch:focus-visible, .ghost:focus-visible, #close:focus-visible, .field:focus-visible {
+  outline: 2px solid #d28a52;
+  outline-offset: 2px;
+}
+.launcher-mark {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  line-height: 1;
+  pointer-events: none;
+}
+.launcher-mark strong {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: .08em;
+}
+.launcher-dot {
+  width: 14px;
+  height: 2px;
+  border-radius: 2px;
+  background: #d28a52;
+}
+
 #panel {
-  position: fixed; right: 16px; bottom: calc(78px + env(safe-area-inset-bottom, 0px)); z-index: 2147483647;
-  width: min(344px, calc(100vw - 24px)); max-height: min(70vh, 640px); overflow: auto;
-  padding: 14px; border-radius: 18px;
-  background: rgba(9, 15, 12, .96);
-  color: #d7e4dc; border: 1px solid #24382d;
-  box-shadow: 0 24px 60px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.05);
-  backdrop-filter: blur(18px);
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 2147483647;
+  width: min(348px, calc(100vw - 16px));
+  max-height: min(72vh, 680px);
+  overflow: auto;
+  padding: 14px;
+  border-radius: 16px;
+  background: #141518;
+  color: #ece7df;
+  border: 1px solid #2d2f35;
+  box-shadow: 0 20px 50px rgba(0,0,0,.52), 0 0 0 1px rgba(255,255,255,.03) inset;
+  scrollbar-width: thin;
+  scrollbar-color: #3a3b40 transparent;
 }
-#panel[hidden] { display: none; }
-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
-.brand { display: flex; align-items: center; gap: 9px; }
+#panel[hidden] { display: none !important; }
+#panel::-webkit-scrollbar { width: 8px; }
+#panel::-webkit-scrollbar-thumb { background: #34363c; border-radius: 999px; }
+#panel::-webkit-scrollbar-track { background: transparent; }
+
+header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.brand { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
 .mark {
-  width: 30px; height: 30px; border-radius: 10px; display: grid; place-items: center;
-  background: #123322; color: #8df5b1; font-weight: 800; font-size: 11px; border: 1px solid #2c6b45;
+  width: 32px; height: 32px; border-radius: 10px; flex: 0 0 auto;
+  display: grid; place-items: center;
+  background: #1c1d21; color: #f2eee8; font-weight: 700; font-size: 11px;
+  letter-spacing: .06em; border: 1px solid #3a3b40;
 }
-.brand strong { display: block; font-size: 13px; letter-spacing: .2px; }
-.brand small { display: block; font-size: 10px; color: #6f8a7b; }
-#close { background: transparent; color: #6f8a7b; font-size: 18px; line-height: 1; padding: 4px 6px; }
-#close:hover { color: #d7e4dc; }
+.brand-copy { min-width: 0; padding-top: 1px; }
+.brand strong { display: block; font-size: 13px; font-weight: 650; letter-spacing: .01em; color: #f2eee8; }
+.brand small { display: block; margin-top: 3px; font-size: 10px; color: #8a8a86; letter-spacing: .02em; }
+#close {
+  color: #8a8a86; font-size: 18px; line-height: 1; padding: 2px 4px; margin: -2px -2px 0 0;
+  border-radius: 6px; flex: 0 0 auto;
+}
+#close:hover { color: #f2eee8; background: #1f2024; }
+
 .status {
-  margin: 0 0 10px; padding: 8px 10px; border-radius: 10px;
-  background: #0d1a13; border: 1px solid #1d3026; color: #8fb8a1;
-  font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  margin: 0 0 12px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: #101113;
+  border: 1px solid #2a2c31;
+  color: #b8b3aa;
+  font-size: 11px;
+  line-height: 1.4;
+  font-family: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
+
 .row { display: flex; gap: 8px; }
 .row + .row { margin-top: 8px; }
+
 .btn {
-  flex: 1; padding: 9px 10px; border-radius: 10px;
-  background: #12211a; color: #cfe6d8; border: 1px solid #24382d;
-  font-size: 12px; font-weight: 600;
+  flex: 1;
+  min-width: 0;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: #1b1c20;
+  color: #ddd8cf;
+  border: 1px solid #33353b;
+  font-size: 12px;
+  font-weight: 600;
+  transition: background-color .14s ease, border-color .14s ease, color .14s ease;
 }
-.btn:hover { border-color: #3a5c49; }
-.btn.primary { background: #1c5c39; border-color: #2f8a56; color: #eafff1; }
-.btn.primary:hover { background: #226b43; }
-.btn[aria-pressed="true"] { background: #173d29; border-color: #47b877; color: #b9ffd4; }
-.btn:disabled { opacity: .5; cursor: progress; }
-.section { margin-top: 12px; }
-.label { display: block; margin-bottom: 6px; font-size: 10px; text-transform: uppercase; letter-spacing: .9px; color: #5f7a6b; }
+.btn:hover { background: #212227; border-color: #4a4c53; }
+.btn.primary {
+  background: #c07a46;
+  border-color: #d28a52;
+  color: #161412;
+}
+.btn.primary:hover { background: #cc844f; border-color: #e0965c; }
+.btn[aria-pressed="true"] {
+  background: #2a211b;
+  border-color: #a86a3f;
+  color: #f0c9a8;
+}
+.btn:disabled { opacity: .55; cursor: progress; }
+
+.section { margin-top: 14px; padding-top: 12px; border-top: 1px solid #232529; }
+.label {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .08em;
+  color: #8a8a86;
+}
+
 .switch {
-  width: 100%; display: flex; align-items: center; justify-content: space-between;
-  padding: 8px 10px; margin-top: 5px; border-radius: 10px;
-  background: #0d1812; border: 1px solid #1d3026; color: #a9c4b4; font-size: 12px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 10px;
+  margin-top: 6px;
+  border-radius: 10px;
+  background: #18191d;
+  border: 1px solid #2d2f35;
+  color: #cfcac2;
+  font-size: 12px;
+  text-align: left;
+  transition: border-color .14s ease, background-color .14s ease, color .14s ease;
 }
+.switch:hover { border-color: #44464d; }
 .switch::after {
-  content: ""; width: 26px; height: 15px; border-radius: 999px;
-  background: #1c2a22; border: 1px solid #2c4436; transition: background .15s;
+  content: "";
+  width: 28px;
+  height: 16px;
+  border-radius: 999px;
+  flex: 0 0 auto;
+  background: #2a2b30;
+  border: 1px solid #44464d;
+  box-shadow: inset 10px 0 0 0 #6a6b70;
+  transition: background-color .14s ease, border-color .14s ease, box-shadow .14s ease;
 }
-.switch[aria-pressed="true"] { color: #c8ffdd; border-color: #2f6b48; }
-.switch[aria-pressed="true"]::after { background: #47b877; border-color: #6adf9a; }
-.stats {
-  display: flex; gap: 14px; margin-top: 12px; padding: 8px 10px;
-  border-radius: 10px; background: #0b1510; border: 1px solid #182a20;
-  font-size: 11px; color: #6f8a7b;
+.switch[aria-pressed="true"] {
+  color: #f2eee8;
+  border-color: #7a5438;
+  background: #1c1917;
 }
-.stats b { color: #b9ffd4; font-variant-numeric: tabular-nums; }
+.switch[aria-pressed="true"]::after {
+  background: #8a5a3a;
+  border-color: #d28a52;
+  box-shadow: inset -10px 0 0 0 #e6b07d;
+}
+
 .field {
-  flex: 1; min-width: 0; padding: 9px 10px; border-radius: 10px;
-  background: #09120d; color: #d7e4dc; border: 1px solid #24382d;
-  font-size: 12px; font-weight: 600;
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: #101113;
+  color: #ece7df;
+  border: 1px solid #33353b;
+  font-size: 12px;
+  font-weight: 500;
 }
-.field::placeholder { color: #52685c; }
-.field:focus { outline: none; border-color: #3a5c49; }
+.field::placeholder { color: #6f6f6c; }
+.field:hover { border-color: #4a4c53; }
+.field:focus { outline: none; border-color: #a86a3f; }
 .field-sm { max-width: 84px; }
 .field-xs { max-width: 72px; }
-.log {
-  margin-top: 10px; padding: 8px 10px; height: 92px; overflow: auto;
-  border-radius: 10px; background: #060d09; border: 1px solid #14231a;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; line-height: 1.55;
+
+.stats {
+  display: flex;
+  gap: 16px;
+  margin-top: 14px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: #101113;
+  border: 1px solid #2a2c31;
+  font-size: 11px;
+  color: #8a8a86;
 }
-.log div { color: #6f8a7b; white-space: pre-wrap; word-break: break-word; }
-.log div.warn { color: #d8b25e; }
-.log div.error { color: #e07575; }
-footer { display: flex; gap: 8px; margin-top: 10px; }
+.stats span { display: flex; gap: 6px; align-items: baseline; }
+.stats b { color: #f0c9a8; font-variant-numeric: tabular-nums; font-weight: 600; }
+
+.log {
+  margin-top: 10px;
+  padding: 8px 10px;
+  height: 96px;
+  overflow: auto;
+  border-radius: 10px;
+  background: #0d0e10;
+  border: 1px solid #24262b;
+  font-family: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+  font-size: 10px;
+  line-height: 1.6;
+  scrollbar-width: thin;
+  scrollbar-color: #3a3b40 transparent;
+}
+.log div { color: #848480; white-space: pre-wrap; word-break: break-word; }
+.log div.warn { color: #d7b06a; }
+.log div.error { color: #d37a7a; }
+
+footer { display: flex; gap: 8px; margin-top: 10px; align-items: stretch; }
 footer .switch { flex: 1; margin: 0; }
 .ghost {
-  padding: 8px 10px; border-radius: 10px; background: transparent;
-  border: 1px solid #24382d; color: #6f8a7b; font-size: 11px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: transparent;
+  border: 1px solid #33353b;
+  color: #8a8a86;
+  font-size: 11px;
+  transition: color .14s ease, border-color .14s ease, background-color .14s ease;
 }
-.ghost:hover { color: #e07575; border-color: #5c3030; }
+.ghost:hover { color: #e39a8c; border-color: #6a3f3a; background: #1a1414; }
+
+@media (max-width: 420px) {
+  #panel { width: min(348px, calc(100vw - 12px)); padding: 12px; }
+  .row { gap: 6px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; }
+}
 `;
 
 const TEMPLATE = `
-<button id="launcher" title="DuoPRO Open">DP</button>
+<button id="launcher" type="button" aria-label="Abrir DuoPRO" aria-expanded="false" title="DuoPRO">
+  <span class="launcher-mark" aria-hidden="true">
+    <strong>DP</strong>
+    <span class="launcher-dot"></span>
+  </span>
+</button>
 <section id="panel" hidden>
   <header>
     <div class="brand">
-      <span class="mark">DP</span>
-      <div><strong>DuoPRO Open</strong><small>v0.6.0 · engine local</small></div>
+      <span class="mark" aria-hidden="true">DP</span>
+      <div class="brand-copy">
+        <strong>DuoPRO Open</strong>
+        <small>v0.6.0 · local</small>
+      </div>
     </div>
-    <button id="close" title="fechar">×</button>
+    <button id="close" type="button" aria-label="Fechar painel" title="Fechar">×</button>
   </header>
   <p class="status" id="status">aguardando desafio…</p>
   <div class="row">
-    <button class="btn primary" id="solve">Resolver</button>
-    <button class="btn" id="auto" aria-pressed="false">Auto</button>
+    <button class="btn primary" id="solve" type="button">Resolver</button>
+    <button class="btn" id="auto" type="button" aria-pressed="false">Auto</button>
   </div>
   <div class="section">
     <span class="label">Desbloqueios locais</span>
-    <button class="switch" data-key="superUnlock">Super / Max</button>
-    <button class="switch" data-key="lessonShortener">Encurtar lições</button>
-    <button class="switch" data-key="storyShortener">Encurtar histórias</button>
+    <button class="switch" type="button" data-key="superUnlock" aria-pressed="false">Super / Max</button>
+    <button class="switch" type="button" data-key="lessonShortener" aria-pressed="false">Encurtar lições</button>
+    <button class="switch" type="button" data-key="storyShortener" aria-pressed="false">Encurtar histórias</button>
   </div>
   <div class="section">
     <span class="label">Farm com seu cookie</span>
     <div class="row">
-      <button class="btn" data-action="xp">+ XP</button>
-      <button class="btn" data-action="story">História XP</button>
+      <button class="btn" type="button" data-action="xp">+ XP</button>
+      <button class="btn" type="button" data-action="story">História XP</button>
     </div>
     <div class="row">
       <input class="field" id="xp-target" type="number" min="1" max="50000" inputmode="numeric" placeholder="XP alvo">
-      <button class="btn" data-action="xp-target">+ XP alvo</button>
+      <button class="btn" type="button" data-action="xp-target">+ XP alvo</button>
     </div>
   </div>
   <div class="section">
     <span class="label">Conta</span>
     <div class="row">
       <input class="field field-sm" id="streak-days" type="number" min="1" max="365" inputmode="numeric" value="1" placeholder="dias">
-      <button class="btn" data-action="streak">+ Streak</button>
+      <button class="btn" type="button" data-action="streak">+ Streak</button>
     </div>
     <div class="row">
       <input class="field field-sm" id="freeze-count" type="number" min="1" max="50" inputmode="numeric" value="1" placeholder="qtd">
-      <button class="btn" data-action="freeze">+ Freeze</button>
+      <button class="btn" type="button" data-action="freeze">+ Freeze</button>
     </div>
     <div class="row">
-      <button class="btn" data-action="gems">Reclamar gemas</button>
+      <button class="btn" type="button" data-action="gems">Reclamar gemas</button>
     </div>
     <div class="row">
-      <button class="btn" data-action="achievements-claim">Reivindicar conquistas</button>
+      <button class="btn" type="button" data-action="achievements-claim">Reivindicar conquistas</button>
     </div>
     <div class="row">
-      <button class="btn" data-action="achievements-max">Maximizar conquistas</button>
+      <button class="btn" type="button" data-action="achievements-max">Maximizar conquistas</button>
     </div>
     <div class="row">
       <input class="field field-xs" id="badge-month" type="number" min="1" max="12" inputmode="numeric" placeholder="mês">
       <input class="field field-xs" id="badge-year" type="number" min="2021" max="2100" inputmode="numeric" placeholder="ano">
-      <button class="btn" data-action="badge">Badge</button>
+      <button class="btn" type="button" data-action="badge">Badge</button>
     </div>
   </div>
   <div class="stats">
@@ -2164,8 +2347,8 @@ const TEMPLATE = `
   </div>
   <div class="log" id="log"></div>
   <footer>
-    <button class="switch" data-key="safeMode">Modo seguro</button>
-    <button class="ghost" id="reset">resetar</button>
+    <button class="switch" type="button" data-key="safeMode" aria-pressed="false">Modo seguro</button>
+    <button class="ghost" id="reset" type="button">resetar</button>
   </footer>
 </section>
 `;
@@ -2186,6 +2369,72 @@ function runButton(button, label, task) {
   };
 }
 
+function readLauncherPos() {
+  try {
+    const raw = localStorage.getItem(LAUNCHER_POS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    const left = Number(parsed.left);
+    const top = Number(parsed.top);
+    if (!Number.isFinite(left) || !Number.isFinite(top)) return null;
+    return { left, top };
+  } catch {
+    return null;
+  }
+}
+
+function writeLauncherPos(pos) {
+  try {
+    localStorage.setItem(LAUNCHER_POS_KEY, JSON.stringify(pos));
+  } catch {
+    /* storage can be unavailable */
+  }
+}
+
+function clampLauncherPos(left, top) {
+  const maxLeft = Math.max(8, window.innerWidth - LAUNCHER_SIZE - 8);
+  const maxTop = Math.max(8, window.innerHeight - LAUNCHER_SIZE - 8);
+  return {
+    left: Math.min(maxLeft, Math.max(8, left)),
+    top: Math.min(maxTop, Math.max(8, top)),
+  };
+}
+
+function defaultLauncherPos() {
+  return clampLauncherPos(window.innerWidth - LAUNCHER_SIZE - 16, window.innerHeight - LAUNCHER_SIZE - 16);
+}
+
+function placeLauncher(launcher, pos) {
+  const next = clampLauncherPos(pos.left, pos.top);
+  launcher.style.left = `${next.left}px`;
+  launcher.style.top = `${next.top}px`;
+  return next;
+}
+
+function placePanel(panel, launcher) {
+  const rect = launcher.getBoundingClientRect();
+  const panelWidth = Math.min(348, window.innerWidth - 16);
+  const maxLeft = Math.max(8, window.innerWidth - panelWidth - 8);
+  const preferLeft = rect.right - panelWidth;
+  const left = Math.min(maxLeft, Math.max(8, preferLeft));
+
+  const panelHeight = Math.min(panel.offsetHeight || 420, window.innerHeight * 0.72);
+  const spaceBelow = window.innerHeight - rect.bottom - PANEL_GAP - 8;
+  const spaceAbove = rect.top - PANEL_GAP - 8;
+  const placeAbove = spaceBelow < Math.min(320, panelHeight) && spaceAbove > spaceBelow;
+
+  let top;
+  if (placeAbove) {
+    top = Math.max(8, rect.top - PANEL_GAP - panelHeight);
+  } else {
+    top = Math.min(Math.max(8, window.innerHeight - panelHeight - 8), rect.bottom + PANEL_GAP);
+  }
+
+  panel.style.left = `${left}px`;
+  panel.style.top = `${top}px`;
+  panel.style.maxHeight = `${Math.max(220, Math.floor(window.innerHeight - top - 8))}px`;
+}
 function mountUi() {
   if (document.getElementById('duopro-host')) return;
   const host = document.createElement('div');
@@ -2194,6 +2443,7 @@ function mountUi() {
   root.innerHTML = `<style>${CSS}</style>${TEMPLATE}`;
 
   const panel = root.getElementById('panel');
+  const launcher = root.getElementById('launcher');
   const statusEl = root.getElementById('status');
   const solvedEl = root.getElementById('solved');
   const xpEl = root.getElementById('xp');
@@ -2201,15 +2451,72 @@ function mountUi() {
   const autoBtn = root.getElementById('auto');
   const solveBtn = root.getElementById('solve');
 
-  if (!panel || !statusEl || !solvedEl || !xpEl || !logEl || !autoBtn || !solveBtn) {
+  if (!panel || !launcher || !statusEl || !solvedEl || !xpEl || !logEl || !autoBtn || !solveBtn) {
     throw new Error('estrutura da UI incompleta');
   }
 
-  panel.hidden = !state.settings.showPanel;
+  let launcherPos = placeLauncher(launcher, readLauncherPos() || defaultLauncherPos());
 
-  root.getElementById('launcher')?.addEventListener('click', () => {
+  const syncPanelPosition = () => {
+    if (panel.hidden) return;
+    placePanel(panel, launcher);
+  };
+
+  panel.hidden = !state.settings.showPanel;
+  launcher.setAttribute('aria-expanded', String(!panel.hidden));
+  syncPanelPosition();
+
+  let drag = null;
+  let suppressClick = false;
+
+  launcher.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) return;
+    const rect = launcher.getBoundingClientRect();
+    drag = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      originLeft: rect.left,
+      originTop: rect.top,
+      moved: false,
+    };
+    launcher.setPointerCapture?.(event.pointerId);
+  });
+
+  launcher.addEventListener('pointermove', (event) => {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    const dx = event.clientX - drag.startX;
+    const dy = event.clientY - drag.startY;
+    if (!drag.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
+    drag.moved = true;
+    launcher.dataset.dragging = 'true';
+    launcherPos = placeLauncher(launcher, { left: drag.originLeft + dx, top: drag.originTop + dy });
+    syncPanelPosition();
+  });
+
+  const endDrag = (event) => {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    if (drag.moved) {
+      writeLauncherPos(launcherPos);
+      suppressClick = true;
+    }
+    delete launcher.dataset.dragging;
+    drag = null;
+  };
+
+  launcher.addEventListener('pointerup', endDrag);
+  launcher.addEventListener('pointercancel', endDrag);
+
+  launcher.addEventListener('click', (event) => {
+    if (suppressClick) {
+      suppressClick = false;
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     setSetting('showPanel', panel.hidden);
   });
+
   root.getElementById('close')?.addEventListener('click', () => setSetting('showPanel', false));
 
   solveBtn.addEventListener(
@@ -2338,6 +2645,7 @@ function mountUi() {
 
   function render() {
     panel.hidden = !state.settings.showPanel;
+    launcher.setAttribute('aria-expanded', String(!panel.hidden));
     statusEl.textContent = state.status;
     solvedEl.textContent = String(state.stats.solved || 0);
     xpEl.textContent = String(state.stats.xp || 0);
@@ -2357,7 +2665,13 @@ function mountUi() {
       }),
     );
     logEl.scrollTop = logEl.scrollHeight;
+    syncPanelPosition();
   }
+
+  window.addEventListener('resize', () => {
+    launcherPos = placeLauncher(launcher, launcherPos);
+    syncPanelPosition();
+  });
 
   (document.body || document.documentElement).appendChild(host);
   document.documentElement.dataset.duopro = '1';
