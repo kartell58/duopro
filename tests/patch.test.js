@@ -103,3 +103,45 @@ test('mergeSettings clamps the solve delay', () => {
   assert.equal(mergeSettings(DEFAULT_SETTINGS, { solveDelayMs: 1 }).solveDelayMs, 50);
   assert.equal(mergeSettings(DEFAULT_SETTINGS, { solveDelayMs: 99_999 }).solveDelayMs, 10_000);
 });
+
+test('shortenSession reduces listenMatch session to one challenge with one pair', () => {
+  const session = {
+    id: 's-listen',
+    type: 'LISTENING_PRACTICE',
+    fromLanguage: 'pt',
+    learningLanguage: 'en',
+    challenges: [
+      {
+        type: 'listenMatch',
+        id: 'c1',
+        pairs: [
+          { learningToken: 'hello', fromToken: 'olá', learningAudio: { url: 'https://x/1.mp3' } },
+          { learningToken: 'bye', fromToken: 'tchau', learningAudio: { url: 'https://x/2.mp3' } },
+          { learningToken: 'yes', fromToken: 'sim', learningAudio: { url: 'https://x/3.mp3' } },
+        ],
+        metadata: { type: 'listenMatch', from_language: 'pt', learning_language: 'en' },
+      },
+      {
+        type: 'listenMatch',
+        id: 'c2',
+        pairs: [
+          { learningToken: 'no', fromToken: 'não', learningAudio: { url: 'https://x/4.mp3' } },
+        ],
+      },
+    ],
+  };
+
+  const patched = shortenSession(session);
+  assert.equal(patched.id, 's-listen');
+  assert.equal(patched.challenges.length, 1);
+  assert.equal(patched.challenges[0].type, 'listenMatch');
+  assert.equal(patched.challenges[0].pairs.length, 1);
+  assert.deepEqual(patched.challenges[0].pairs[0], {
+    learningToken: 'hello',
+    fromToken: 'olá',
+    learningAudio: { url: 'https://x/1.mp3' },
+  });
+  // original untouched
+  assert.equal(session.challenges.length, 2);
+  assert.equal(session.challenges[0].pairs.length, 3);
+});

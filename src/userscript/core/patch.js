@@ -81,19 +81,64 @@ export function buildAssistChallenge({
   };
 }
 
+const MATCH_TYPES = new Set(['listenMatch', 'extendedListenMatch', 'match', 'extendedMatch', 'characterMatch']);
+
+function pickMatchPair(challenge) {
+  const pairs = Array.isArray(challenge?.pairs) ? challenge.pairs : [];
+  const pair = pairs.find((p) => p && typeof p === 'object');
+  return pair ? clone(pair) : null;
+}
+
+function buildMatchChallenge(from, { fromLanguage = 'en', learningLanguage = 'en' } = {}) {
+  const pair = pickMatchPair(from);
+  if (!pair) return null;
+  const base = clone(from);
+  base.pairs = [pair];
+  // Keep the original type so the session UI renders the expected match/listen layout.
+  base.type = from.type || 'listenMatch';
+  base.metadata = {
+    ...(base.metadata && typeof base.metadata === 'object' ? base.metadata : {}),
+    learning_language: learningLanguage,
+    from_language: fromLanguage,
+    ui_language: fromLanguage,
+  };
+  return base;
+}
+
+function findMatchChallenge(session) {
+  const lists = [session?.challenges, session?.adaptiveChallenges, session?.adaptiveInterleavedChallenges?.challenges];
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue;
+    for (const ch of list) {
+      if (!ch || typeof ch !== 'object') continue;
+      if (!MATCH_TYPES.has(String(ch.type || ''))) continue;
+      if (pickMatchPair(ch)) return ch;
+    }
+  }
+  return null;
+}
+
 export function shortenSession(session, { challenge } = {}) {
   if (!session || typeof session !== 'object') return session;
   const patched = clone(session);
 
   const fromLanguage = session.fromLanguage || 'en';
   const learningLanguage = session.learningLanguage || 'en';
-  const assist =
-    challenge ||
-    buildAssistChallenge({ fromLanguage, learningLanguage });
+
+  let chosen = challenge || null;
+  if (!chosen) {
+    const matchSource = findMatchChallenge(session);
+    if (matchSource) {
+      chosen = buildMatchChallenge(matchSource, { fromLanguage, learningLanguage });
+    }
+  }
+  if (!chosen) {
+    chosen = buildAssistChallenge({ fromLanguage, learningLanguage });
+  }
 
   const count = String(session.type || '').startsWith('LEGENDARY') ? 2 : 1;
 
-  patched.challenges = Array.from({ length: count }, () => clone(assist));
+  patched.challenges = Array.from({ length: count }, () => clone(chosen));
   patched.adaptiveChallenges = [];
   patched.adaptiveInterleavedChallenges = { challenges: [], speakOrListenReplacementIndices: [] };
 
