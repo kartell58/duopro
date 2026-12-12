@@ -4,7 +4,7 @@
 // @version      1.0.0
 // @description  Adiciona botão "Entrar com JWT" na tela de login do Duolingo.
 // @author       kartell58
-// @match        https://www.duolingo.com/*
+// @match        https://*.duolingo.com/*
 // @match        https://duolingo.com/*
 // @run-at       document-idle
 // @grant        none
