@@ -683,11 +683,11 @@ export function mountUi() {
     setSetting(key, next);
     if (key === 'lessonShortener') {
       if (next && /\/(lesson|practice|quest|mistakes-review)\b/.test(location.pathname)) {
-        setStatus('encurtador de lição ativo, recarregando lição…');
+        setStatus('encurtador de sessão ativo, recarregando sessão…');
         location.reload();
         return;
       }
-      setStatus(next ? 'encurtador de lição ativo na próxima lição' : 'encurtador de lição desativado');
+      setStatus(next ? 'encurtador de sessão ativo na próxima sessão' : 'encurtador de sessão desativado');
     } else if (key === 'storyShortener') {
       if (next && /\/(stories?|story)\b/.test(location.pathname)) {
         setStatus('encurtador de história ativo, recarregando história…');
