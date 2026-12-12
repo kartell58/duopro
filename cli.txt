@@ -1,0 +1,109 @@
+============================================================
+TELA: BOOT / BANNER
+============================================================
+
+  duolingo · account generator
+
+============================================================
+TELA: MENU PRINCIPAL
+============================================================
+
+  duolingo · account generator
+
+  ────────────────────────────────────────────
+  12:47:45 · 1 · create accounts
+  12:47:45 · 2 · check & export accounts
+  12:47:45 · 3 · settings
+  12:47:45 · 4 · exit
+  ────────────────────────────────────────────
+  › 1
+
+============================================================
+TELA: create accounts
+============================================================
+
+  12:47:45 · create account
+  how many acc? [100]: 1
+  email [*]: mysimpletestemail+{number}@proton.me  (metadata only, not bound to Duolingo)
+  password [*]: #EsqueciaSenha0  (* = random 16 chars, metadata only)
+
+  @tip:
+     "*" in email means no email metadata (landing account) — login with JWT.
+     "*" in password means random 16-char password (stored as metadata only).
+     email/password are NOT bound to Duolingo in this flow.
+     creationDate is server-set and recorded as-is (not forgeable via mapped API).
+
+============================================================
+SCREEN: account pre-configuration
+============================================================
+
+  12:47:45 · account configuration
+
+  [profile]
+  streak             [365]
+  xp                 [0]
+  gems               [default]
+  claimed rewards    [yes]
+
+  [achievements]
+  achievements       [default]
+  monthly badge      [current month]
+
+  [options]
+  apply preset       [no]
+  save as preset     [no]
+
+  ────────────────────────────────────────────
+  1 · continue
+  2 · back
+  3 · reset configuration
+  ────────────────────────────────────────────
+
+
+============================================================
+SCREEN: account creation
+============================================================
+
+  12:47:45 · review & create
+
+  [account]
+  amount             1
+  email              mysimpletestemail+{number}@proton.me
+  password           ***************
+
+  [pre-configuration]
+  streak             365
+  xp                 0
+  gems                default
+  claimed rewards    yes
+  achievements       default
+  monthly badge      current month
+
+  ────────────────────────────────────────────
+  1 · start creation
+  2 · edit configuration
+  3 · cancel
+  ────────────────────────────────────────────
+
+  › 1
+
+============================================================
+SCREEN: creating accounts
+============================================================
+
+  12:47:46 · account creation
+
+  [1/1] mysimpletestemail+1@proton.me
+
+  status · creating
+  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 0%
+
+  ────────────────────────────────────────────
+  completed       0
+  failed          0
+  pending         1
+  ────────────────────────────────────────────
+
+  please wait...
+
+
