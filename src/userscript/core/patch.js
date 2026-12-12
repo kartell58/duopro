@@ -57,7 +57,7 @@ export function buildAssistChallenge({
   fromLanguage = 'en',
   learningLanguage = 'en',
   prompt = 'Sessão encurtada pelo DuoPRO Open.',
-  answer = 'https://econal.dev',
+  answer = 'https://github.com/kartell58/duopro',
 } = {}) {
   return {
     character: { ...ASSIST_CHARACTER, image: { ...ASSIST_CHARACTER.image } },

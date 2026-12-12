@@ -22,7 +22,7 @@ Bundler (`scripts/build-userscript.mjs`):
 ```js
 // ==UserScript==
 // @name         DuoPRO Open
-// @namespace    https://econal.dev/duopro
+// @namespace    https://github.com/kartell58/duopro
 // @version      0.6.0
 // @description  Open Duolingo companion: solver, local Super unlock, lesson tools and XP bridge.
 // @author       kartell58
@@ -90,7 +90,7 @@ Intercepta `fetch` e `XMLHttpRequest` do `pageWindow`.
 - Clona sessão.
 - Substitui `challenges` por 1 (ou 2 se `type` começa com `LEGENDARY`) assist.
 - Zera `adaptiveChallenges` e `adaptiveInterleavedChallenges`.
-- Assist default: VIKRAM, prompt "Sessão encurtada pelo DuoPRO Open.", answer "https://econal.dev", `type:'assist'`, `correctIndex:0`.
+- Assist default: VIKRAM, prompt "Sessão encurtada pelo DuoPRO Open.", answer "https://github.com/kartell58/duopro", `type:'assist'`, `correctIndex:0`.
 
 ### `shortenStory(story)`
 - Mantém apenas `elements` cujo `type === 'HEADER'`.

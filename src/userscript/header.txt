@@ -1,6 +1,9 @@
 // ==UserScript==
 // @name         DuoPRO Open
-// @namespace    https://econal.dev/duopro
+// @namespace    https://github.com/kartell58/duopro
+// @homepageURL  https://github.com/kartell58/duopro
+// @supportURL   https://github.com/kartell58/duopro/issues
+// @icon         https://d35aaqx5ub95lt.cloudfront.net/images/goals/2b5a211d830a24fab92e291d50f65d1d.svg
 // @version      {{VERSION}}
 // @description  Open Duolingo companion: solver, local Super unlock, lesson tools and XP bridge.
 // @author       kartell58

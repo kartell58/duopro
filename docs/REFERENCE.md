@@ -322,7 +322,7 @@ Rate-limit em `/api/*`:
 
 ```
 // @name         DuoPRO Open
-// @namespace    https://econal.dev/duopro
+// @namespace    https://github.com/kartell58/duopro
 // @match        https://*.duolingo.com/*
 // @match        https://*.duolingo.cn/*
 // @run-at       document-start

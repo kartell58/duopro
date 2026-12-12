@@ -81,7 +81,7 @@ input { margin: 0; }
   position: fixed;
   top: 0;
   left: 0;
-  z-index: 2147483647;
+  z-index: 2147483646;
   width: min(348px, calc(100vw - 16px));
   max-height: min(72vh, 680px);
   overflow: auto;
@@ -176,7 +176,7 @@ header { display: flex; align-items: flex-start; justify-content: space-between;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 9px 10px;
+  padding: 9px 42px 9px 10px;
   margin-top: 6px;
   border-radius: 10px;
   background: #18191d;
@@ -184,29 +184,47 @@ header { display: flex; align-items: flex-start; justify-content: space-between;
   color: #cfcac2;
   font-size: 12px;
   text-align: left;
+  position: relative;
   transition: border-color .14s ease, background-color .14s ease, color .14s ease;
 }
 .switch:hover { border-color: #44464d; }
-.switch::after {
+.switch::before {
   content: "";
+  position: absolute;
+  right: 10px;
+  top: 50%;
   width: 28px;
   height: 16px;
+  margin-top: -8px;
   border-radius: 999px;
-  flex: 0 0 auto;
   background: #2a2b30;
   border: 1px solid #44464d;
-  box-shadow: inset 10px 0 0 0 #6a6b70;
-  transition: background-color .14s ease, border-color .14s ease, box-shadow .14s ease;
+  transition: background-color .14s ease, border-color .14s ease;
+}
+.switch::after {
+  content: "";
+  position: absolute;
+  right: 24px;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  margin-top: -5px;
+  border-radius: 999px;
+  background: #7d7d79;
+  transition: transform .14s ease, background-color .14s ease;
 }
 .switch[aria-pressed="true"] {
   color: #f2eee8;
   border-color: #7a5438;
   background: #1c1917;
 }
-.switch[aria-pressed="true"]::after {
+.switch[aria-pressed="true"]::before {
   background: #8a5a3a;
   border-color: #d28a52;
-  box-shadow: inset -10px 0 0 0 #e6b07d;
+}
+.switch[aria-pressed="true"]::after {
+  transform: translateX(12px);
+  background: #f0c09a;
 }
 
 .field {
@@ -272,9 +290,23 @@ footer .switch { flex: 1; margin: 0; }
 }
 .ghost:hover { color: #e39a8c; border-color: #6a3f3a; background: #1a1414; }
 
-@media (max-width: 420px) {
-  #panel { width: min(348px, calc(100vw - 12px)); padding: 12px; }
-  .row { gap: 6px; }
+@media (max-width: 520px) {
+  #panel {
+    left: 8px !important;
+    right: 8px !important;
+    top: auto !important;
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px)) !important;
+    width: auto !important;
+    max-width: none;
+    max-height: min(72vh, calc(100dvh - 88px - env(safe-area-inset-bottom, 0px))) !important;
+    padding: 12px;
+  }
+  .row { flex-wrap: wrap; gap: 6px; }
+  .row > .btn, .row > .field { min-width: 0; }
+  .row > .field-sm, .row > .field-xs { max-width: none; flex: 1 1 72px; }
+  .row > .btn { flex: 1 1 96px; }
+  .btn, .switch, .field, .ghost { min-height: 40px; }
+  .stats { gap: 12px; flex-wrap: wrap; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -646,7 +678,14 @@ export function mountUi() {
   root.addEventListener('click', (event) => {
     const button = event.target?.closest?.('[data-key]');
     if (!button) return;
-    setSetting(button.dataset.key, !state.settings[button.dataset.key]);
+    const key = button.dataset.key;
+    const next = !state.settings[key];
+    setSetting(key, next);
+    if (key === 'lessonShortener') {
+      setStatus(next ? 'encurtador de lição ativo na próxima sessão' : 'encurtador de lição desativado');
+    } else if (key === 'storyShortener') {
+      setStatus(next ? 'encurtador de história ativo na próxima história' : 'encurtador de história desativado');
+    }
   });
 
   function render() {
