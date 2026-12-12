@@ -257,9 +257,16 @@ function saveAccount(outDir, record) {
     `createdAt: ${record.createdAt || ''}`,
     `status: ${record.status || ''}`,
     '',
+    '=== login (recomendado) ===',
+    'Login confiável: JWT/cookie (landing account).',
+    '1) Instale o userscript: https://raw.githubusercontent.com/kartell58/duopro/main/userscript/duopro-login-jwt.user.js',
+    '2) Abra https://www.duolingo.com/ , clique "ENTRAR COM JWT" e cole o jwt acima.',
+    'Alternativa manual: no console do navegador em duolingo.com, defina cookie jwt_token=<jwt> e recarregue.',
+    '',
     '=== notes ===',
-    'email/password are local metadata only (landing account; no Duolingo email bind in this flow).',
-    'creationDate is returned by Duolingo and recorded as-is; it is not set by this tool.',
+    'email/password são metadados locais e também enviados ao perfil por PATCH (best-effort).',
+    'Login por senha/email NÃO é garantido nesse fluxo (endpoint de signup credenciado protegido).',
+    'creationDate é retornado pelo Duolingo e gravado como veio; não é forjável por essa superfície.',
     '',
     '=== files ===',
     `json: ${jsonPath}`,
@@ -316,6 +323,18 @@ async function createOne(cfg, index, state) {
       return null;
     }
   };
+
+  // Best-effort: set username/password on profile (metadata/consistency).
+  // JWT/cookie remains the reliable login method; password login is not guaranteed on landing accounts.
+  const credUser = (created.username || `duo${String(created.id).slice(-8)}`).replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 20) || `duo${Date.now() % 100000}`;
+  const credPass = password || randomPassword(16);
+  const credResult = await runStep('set_credentials', async () => {
+    const r = await setCredentials(created.jwt, created.id, { username: credUser, password: credPass, name: name || undefined });
+    ok(`credentials set on profile (username=${credUser})`);
+    return r;
+  });
+  const finalUsername = credResult?.username || created.username || credUser;
+  const finalPassword = credPass;
 
   if (cfg.freezeCount > 0) {
     await runStep('streak_freeze', async () => {
@@ -382,10 +401,10 @@ async function createOne(cfg, index, state) {
   const profile = await getUser(created.jwt, created.id).catch(() => null);
   const record = {
     id: created.id,
-    username: profile?.username || created.username || null,
+    username: profile?.username || finalUsername || created.username || null,
     name: profile?.name || name || null,
     email: email || null,
-    password: email ? password : null,
+    password: finalPassword || null,
     jwt: created.jwt || null,
     cookies: created.cookies || [],
     headers: created.headers || {},
@@ -398,6 +417,8 @@ async function createOne(cfg, index, state) {
     totalXp: profile?.totalXp ?? null,
     gems: profile?.gems ?? null,
     inviteURL: profile?.inviteURL || created.data?.inviteURL || null,
+    loginMethod: 'jwt_cookie',
+    loginJwtScript: 'https://raw.githubusercontent.com/kartell58/duopro/main/userscript/duopro-login-jwt.user.js',
     createdAt: new Date().toISOString(),
     status: steps.some((s) => !s.ok) ? 'partial' : 'ok',
     steps,

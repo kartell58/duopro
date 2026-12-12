@@ -105,6 +105,21 @@ export async function patchProfile(jwt, sub, patch, fields = 'id,username,name,l
   return unwrap(res, 'patch profile');
 }
 
+export async function setCredentials(jwt, sub, { username, password, name } = {}) {
+  // Best-effort: Duolingo accepts username/password on PATCH for profile consistency,
+  // but this does NOT guarantee email/password login works (landing account flow).
+  const body = {};
+  if (username) body.username = username;
+  if (password) body.password = password;
+  if (name) body.name = name;
+  if (Object.keys(body).length === 0) return null;
+  const res = await call('PATCH', `${WEB}/2017-06-30/users/${encodeURIComponent(sub)}?fields=id,username,name,email,creationDate`, {
+    jwt,
+    body,
+  });
+  return unwrap(res, 'set credentials');
+}
+
 export async function getUser(jwt, sub, fields = 'id,username,name,creationDate,fromLanguage,learningLanguage,streak,totalXp,gems,lingots,hasPlus,timezone,location,coachOutfit,motivation,inviteURL,streakData') {
   const res = await call('GET', `${WEB}/2017-06-30/users/${encodeURIComponent(sub)}?fields=${encodeURIComponent(fields)}`, { jwt });
   return unwrap(res, 'get user');
