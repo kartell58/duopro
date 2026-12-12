@@ -9,12 +9,14 @@ import {
   claimMonthlyBadge,
   cookiesToNetscape,
   createLandingAccount,
+  createRegisteredAccount,
   expandTemplate,
   farmXp,
   getUser,
   maximizeAchievements,
   patchProfile,
   randomPassword,
+  setCredentials,
 } from './generator.js';
 
 const C = {
@@ -74,9 +76,13 @@ function progressBar(pct, width = 40) {
 function defaultConfig() {
   return {
     amount: 1,
+    mode: 'landing', // landing | registered
     email: '*',
     password: '*',
     name: '',
+    age: 18,
+    distinctId: '',
+    signal: null,
     fromLanguage: 'pt',
     learningLanguage: 'en',
     timezone: 'America/Sao_Paulo',
@@ -264,8 +270,12 @@ function saveAccount(outDir, record) {
     'Alternativa manual: no console do navegador em duolingo.com, defina cookie jwt_token=<jwt> e recarregue.',
     '',
     '=== notes ===',
-    'email/password são metadados locais e também enviados ao perfil por PATCH (best-effort).',
-    'Login por senha/email NÃO é garantido nesse fluxo (endpoint de signup credenciado protegido).',
+    record.mode === 'registered'
+      ? 'Conta criada em modo registered (signup com email/senha + signal).'
+      : 'email/password são metadados locais e também enviados ao perfil por PATCH (best-effort).',
+    record.mode === 'registered'
+      ? 'Se o signup foi aceito pelo Duolingo, o login por email/senha deve funcionar; JWT também foi salvo.'
+      : 'Login por senha/email NÃO é garantido nesse fluxo (endpoint de signup credenciado protegido).',
     'creationDate é retornado pelo Duolingo e gravado como veio; não é forjável por essa superfície.',
     '',
     '=== files ===',
@@ -303,8 +313,25 @@ async function createOne(cfg, index, state) {
   dim('please wait...');
   blank();
 
-  const created = await createLandingAccount({ fromLanguage: cfg.fromLanguage, timezone: cfg.timezone });
-  ok(`created  id=${created.id}  user=${created.username}  creationDate=${created.creationDate || '?'}`);
+  let created;
+  if (cfg.mode === 'registered') {
+    if (!email) throw new Error('registered mode requires --email (real email)');
+    if (!cfg.signal?.token || !cfg.signal?.siteKey) throw new Error('registered mode requires --signalJson (with signal.token/siteKey) or --signalToken + --siteKey');
+    created = await createRegisteredAccount({
+      email,
+      password,
+      name,
+      age: cfg.age,
+      fromLanguage: cfg.fromLanguage,
+      timezone: cfg.timezone,
+      distinctId: cfg.distinctId,
+      signal: cfg.signal,
+    });
+    ok(`created (registered)  id=${created.id}  user=${created.username}  email=${created.email || email}  creationDate=${created.creationDate || '?'}`);
+  } else {
+    created = await createLandingAccount({ fromLanguage: cfg.fromLanguage, timezone: cfg.timezone });
+    ok(`created  id=${created.id}  user=${created.username}  creationDate=${created.creationDate || '?'}`);
+  }
 
   const patch = { fromLanguage: cfg.fromLanguage, learningLanguage: cfg.learningLanguage, timezone: cfg.timezone };
   if (name) patch.name = name;
@@ -417,7 +444,8 @@ async function createOne(cfg, index, state) {
     totalXp: profile?.totalXp ?? null,
     gems: profile?.gems ?? null,
     inviteURL: profile?.inviteURL || created.data?.inviteURL || null,
-    loginMethod: 'jwt_cookie',
+    mode: cfg.mode || 'landing',
+    loginMethod: cfg.mode === 'registered' ? 'email_password_or_jwt' : 'jwt_cookie',
     loginJwtScript: 'https://raw.githubusercontent.com/kartell58/duopro/main/userscript/duopro-login-jwt.user.js',
     createdAt: new Date().toISOString(),
     status: steps.some((s) => !s.ok) ? 'partial' : 'ok',
@@ -563,12 +591,34 @@ function parseArgs(argv) {
   return out;
 }
 
+function loadSignalArg(args) {
+  if (args.signalJson) {
+    const p = path.resolve(String(args.signalJson));
+    const raw = JSON.parse(fs.readFileSync(p, 'utf8'));
+    // accept full payload or {signal:{...}} or signal itself
+    if (raw?.signal?.token) return raw.signal;
+    if (raw?.token && raw?.siteKey) return raw;
+    throw new Error('signalJson must contain signal.token/siteKey or token/siteKey');
+  }
+  if (args.signalToken || args.signal) {
+    return {
+      token: String(args.signalToken || args.signal),
+      siteKey: String(args.siteKey || '6LcLOdsjAAAAAFfwGusLLnnn492SOGhsCh-uEAvI'),
+      vendor: Number(args.signalVendor ?? 2),
+    };
+  }
+  return null;
+}
+
 async function runNonInteractive(args) {
   const cfg = defaultConfig();
+  cfg.mode = String(args.mode ?? (args.registered ? 'registered' : 'landing'));
   cfg.amount = parseIntOr(1, args.amount ?? args.n ?? 1);
   cfg.email = String(args.email ?? '*');
   cfg.password = String(args.password ?? '*');
   cfg.name = String(args.name ?? '');
+  cfg.age = parseIntOr(18, args.age ?? 18);
+  cfg.distinctId = String(args.distinctId ?? '');
   cfg.fromLanguage = String(args.fromLanguage ?? 'pt');
   cfg.learningLanguage = String(args.learningLanguage ?? 'en');
   cfg.timezone = String(args.timezone ?? 'America/Sao_Paulo');
@@ -580,6 +630,7 @@ async function runNonInteractive(args) {
   cfg.monthlyBadgeEnabled = String(args.monthlyBadge ?? 'true') !== 'false';
   cfg.monthlyBadge = cfg.monthlyBadgeEnabled ? 'current month' : 'no';
   cfg.outDir = path.resolve(String(args.outDir ?? 'output/accounts'));
+  cfg.signal = loadSignalArg(args);
 
   const state = { ok: 0, fail: 0, partial: 0 };
   for (let i = 1; i <= cfg.amount; i++) {
@@ -614,10 +665,12 @@ export async function main(argv = process.argv.slice(2)) {
     line('    node src/cli/run.js create [options]         # non-interactive');
     blank();
     line('  options:');
+    line('    --mode landing|registered  account mode (default: landing)');
     line('    --amount 1               number of accounts');
     line('    --name "Ryan"            display name (supports {number})');
-    line('    --email "*"              metadata only; "*" = empty');
-    line('    --password "*"           metadata only; "*" = random 16 chars');
+    line('    --email "*"              landing: metadata only; registered: real email');
+    line('    --password "*"           "*" = random 16 chars');
+    line('    --age 18                 age (registered mode)');
     line('    --fromLanguage pt        course from language');
     line('    --learningLanguage en    course learning language');
     line('    --timezone America/Sao_Paulo');
@@ -629,8 +682,15 @@ export async function main(argv = process.argv.slice(2)) {
     line('    --maxAchievements true   best-effort achievement claim');
     line('    --outDir output/accounts output directory');
     blank();
+    line('  registered mode (real email/password signup):');
+    line('    --signalJson payload.json   JSON with {signal:{siteKey,token,vendor}} or full payload');
+    line('    --signalToken <token>       reCAPTCHA Enterprise token (alternative to --signalJson)');
+    line('    --siteKey <key>             default: 6LcLOdsjAAAAAFfwGusLLnnn492SOGhsCh-uEAvI');
+    line('    --distinctId <uuid>         optional distinctId');
+    blank();
     line('  notes:');
-    line('    - landing accounts only; email/password are metadata-only exports.');
+    line('    - landing: JWT/cookie login is reliable; email/password are metadata/profile-only.');
+    line('    - registered: requires valid reCAPTCHA Enterprise signal; token expires fast.');
     line('    - creationDate is recorded from Duolingo response (server-set, not forgeable).');
     return;
   }

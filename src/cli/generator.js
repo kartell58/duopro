@@ -97,6 +97,60 @@ export async function createLandingAccount({ fromLanguage = 'pt', timezone = 'Am
   };
 }
 
+export async function createRegisteredAccount({
+  email,
+  password,
+  name = '',
+  username = null,
+  age = 18,
+  fromLanguage = 'en',
+  timezone = 'UTC',
+  distinctId,
+  signal,
+  landingUrl = 'https://www.duolingo.com/learn',
+  initialReferrer = '$direct',
+  lastReferrer = '',
+} = {}) {
+  if (!signal || !signal.token || !signal.siteKey) {
+    throw new Error('create registered account: signal.token and signal.siteKey are required (reCAPTCHA Enterprise)');
+  }
+  const body = {
+    distinctId: distinctId || (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`),
+    signal: {
+      siteKey: signal.siteKey,
+      token: signal.token,
+      vendor: Number(signal.vendor ?? 2),
+    },
+    timezone,
+    fromLanguage,
+    age: String(age),
+    email,
+    identifier: '',
+    name,
+    password,
+    username: username || null,
+    landingUrl,
+    initialReferrer,
+    lastReferrer,
+  };
+  const res = await call('POST', `${WEB}/2017-06-30/users?fields=id,username,email,creationDate,fromLanguage,learningLanguage,streak,totalXp,gems,inviteURL,timezone`, {
+    body,
+  });
+  const data = unwrap(res, 'create registered account');
+  return {
+    data,
+    jwt: res.jwt,
+    cookies: res.setCookie,
+    headers: res.headers,
+    status: res.status,
+    id: data?.id,
+    username: data?.username,
+    creationDate: data?.creationDate,
+    email: data?.email || email,
+    mode: 'registered',
+  };
+}
+
 export async function patchProfile(jwt, sub, patch, fields = 'id,username,name,location,timezone,coachOutfit,motivation,fromLanguage,learningLanguage') {
   const res = await call('PATCH', `${WEB}/2017-06-30/users/${encodeURIComponent(sub)}?fields=${encodeURIComponent(fields)}`, {
     jwt,
