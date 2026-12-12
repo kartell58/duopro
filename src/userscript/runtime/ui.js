@@ -682,8 +682,18 @@ export function mountUi() {
     const next = !state.settings[key];
     setSetting(key, next);
     if (key === 'lessonShortener') {
+      if (next && /\/(lesson|practice|quest|mistakes-review)\b/.test(location.pathname)) {
+        setStatus('encurtador de lição ativo, recarregando lição…');
+        location.reload();
+        return;
+      }
       setStatus(next ? 'encurtador de lição ativo na próxima lição' : 'encurtador de lição desativado');
     } else if (key === 'storyShortener') {
+      if (next && /\/(stories?|story)\b/.test(location.pathname)) {
+        setStatus('encurtador de história ativo, recarregando história…');
+        location.reload();
+        return;
+      }
       setStatus(next ? 'encurtador de história ativo na próxima história' : 'encurtador de história desativado');
     }
   });
